@@ -104,6 +104,41 @@ printf '%s' "$OUTPUT" | grep -q "COLLISION: db/migrations/0001_again.sql" || fai
 git -C "$REPO" reset -q db/migrations/0001_again.sql
 rm -f "$REPO/db/migrations/0001_again.sql"
 
+# Stacked PR carrying this branch's own migration file is not a collision; detached HEAD still
+# excludes this branch's PR by head SHA.
+HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
+export GH_FIXTURE="[{\"number\": 50, \"headRefName\": \"stacked\", \"headRefOid\": \"abc\", \"files\": [{\"path\": \"db/migrations/0003_orders.sql\"}]},
+ {\"number\": 51, \"headRefName\": \"feature\", \"headRefOid\": \"$HEAD_SHA\", \"files\": [{\"path\": \"db/migrations/0003_dupe.sql\"}]}]"
+git -C "$REPO" checkout -q --detach
+run_check
+[ "$STATUS" -eq 0 ] || fail "stacked PR or own PR (detached) reported: $OUTPUT"
+git -C "$REPO" checkout -q feature
+unset GH_FIXTURE
+
+# Per-directory counters, Prisma-style numbered directories, and patterns without digits.
+cat > "$REPO/.git-workflow/config.yaml" <<'YAML'
+migrations:
+  glob: ["apps/*/migrations/*.py", "prisma/migrations/*/migration.sql"]
+  numberPattern: '^(\d+)_'
+YAML
+mkdir -p "$REPO/apps/users/migrations" "$REPO/apps/orders/migrations" "$REPO/prisma/migrations/20240101000000_init"
+touch "$REPO/apps/users/migrations/0001_initial.py" "$REPO/prisma/migrations/20240101000000_init/migration.sql"
+git -C "$REPO" checkout -q main
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "apps"
+git -C "$REPO" checkout -q -b apps-feature
+touch "$REPO/apps/orders/migrations/0001_initial.py"
+mkdir -p "$REPO/prisma/migrations/20240101000000_dupe"
+touch "$REPO/prisma/migrations/20240101000000_dupe/migration.sql"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "more"
+run_check --no-prs
+[ "$STATUS" -eq 1 ] || fail "prisma directory collision not found: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "ok: apps/orders/migrations/0001_initial.py" || fail "per-app counters collided: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "COLLISION: prisma/migrations/20240101000000_dupe/migration.sql" || fail "prisma collision missing: $OUTPUT"
+run_check --no-prs --pattern '^(v[a-z]+)_'
+[ "$STATUS" -eq 0 ] || fail "pattern without digits crashed or collided: $STATUS $OUTPUT"
+run_check --no-prs --pattern '^\d+_'
+[ "$STATUS" -eq 1 ] || fail "pattern without a group did not work: $STATUS $OUTPUT"
+
 # Errors: invalid regex and missing base exit 2.
 run_check --pattern '([' --no-prs
 [ "$STATUS" -eq 2 ] || fail "invalid pattern exited $STATUS"

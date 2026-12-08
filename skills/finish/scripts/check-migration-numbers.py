@@ -101,39 +101,65 @@ def matches(path: str, globs: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in globs)
 
 
-def number_of(path: str, pattern: re.Pattern[str]) -> str | None:
-    match = pattern.search(PurePosixPath(path).name)
-    if not match:
-        return None
-    return match.group(1) if match.groups() else match.group(0)
+def number_of(path: str, pattern: re.Pattern[str]) -> tuple[str, str] | None:
+    """Return `(digits, scope)` for a migration path, or None when it carries no number.
+
+    The pattern is tried on the file name, then on its directory name (Prisma-style
+    `20240101_init/migration.sql`). Group 1 (or the whole match) must contain digits; the first
+    run of digits is the number. The scope is the directory holding the numbered component, so
+    per-app folders (Django, Rails engines) keep separate counters.
+    """
+    parts = PurePosixPath(path)
+    for component, scope in ((parts.name, str(parts.parent)), (parts.parent.name, str(parts.parent.parent))):
+        match = pattern.search(component)
+        if not match:
+            continue
+        value = match.group(1) if match.groups() and match.group(1) is not None else match.group(0)
+        digits = re.search(r"\d+", value)
+        if digits:
+            return digits.group(0), scope
+    return None
 
 
-def open_pr_migrations(root: Path, branch: str, globs: list[str], base_paths: set[str]) -> tuple[list[tuple[int, str, str]], str]:
-    """Return `(pr number, head branch, path)` for migrations in other open PRs, plus a warning."""
+def open_pr_migrations(
+    root: Path, branch: str, head_sha: str, globs: list[str], base_paths: set[str], mine: set[str]
+) -> tuple[list[tuple[int, str, str]], list[str]]:
+    """Return `(pr number, head branch, path)` for migrations in other open PRs, plus warnings.
+
+    Files whose path this branch also adds are skipped: that is a stacked PR carrying the same
+    migration, not a second migration with the same number.
+    """
+    limit = 200
     try:
         result = subprocess.run(
-            ["gh", "pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,files"],
+            ["gh", "pr", "list", "--state", "open", "--limit", str(limit), "--json", "number,headRefName,headRefOid,files"],
             cwd=root,
             capture_output=True,
             text=True,
         )
     except OSError:
-        return [], "gh is not installed; open PRs were not checked"
+        return [], ["gh is not installed; open PRs were not checked"]
     if result.returncode != 0:
-        return [], f"gh pr list failed ({result.stderr.strip() or result.returncode}); open PRs were not checked"
+        return [], [f"gh pr list failed ({result.stderr.strip() or result.returncode}); open PRs were not checked"]
     try:
         prs = json.loads(result.stdout or "[]")
     except json.JSONDecodeError:
-        return [], "gh pr list returned invalid JSON; open PRs were not checked"
+        return [], ["gh pr list returned invalid JSON; open PRs were not checked"]
+    warnings = []
+    if len(prs) >= limit:
+        warnings.append(f"only the first {limit} open PRs were checked")
     found = []
     for pr in prs:
-        if pr.get("headRefName") == branch:
+        if (branch and pr.get("headRefName") == branch) or pr.get("headRefOid") == head_sha:
             continue
-        for file in pr.get("files") or []:
+        files = pr.get("files") or []
+        if len(files) >= 100:
+            warnings.append(f"PR #{pr.get('number')} lists 100 files (GitHub's limit); some may be unchecked")
+        for file in files:
             path = file.get("path", "")
-            if path and path not in base_paths and matches(path, globs):
+            if path and path not in base_paths and path not in mine and matches(path, globs):
                 found.append((int(pr.get("number", 0)), pr.get("headRefName", ""), path))
-    return found, ""
+    return found, warnings
 
 
 def next_free(numbers: set[str]) -> str:
@@ -144,7 +170,7 @@ def next_free(numbers: set[str]) -> str:
     return str(max(int(value) for value in numbers) + 1).zfill(width)
 
 
-def main() -> int:
+def run() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", help="base branch or ref (default: origin/<target> or main)")
     parser.add_argument("--glob", action="append", help="migration glob, repeatable (overrides config)")
@@ -185,6 +211,7 @@ def main() -> int:
             print("check-migration-numbers: could not find a base branch; pass --base", file=sys.stderr)
             return 2
         branch = git(root, "branch", "--show-current").strip()
+        head_sha = git(root, "rev-parse", "HEAD").strip()
         if args.staged:
             added_output = git(root, "diff", "--cached", "--name-only", "--diff-filter=A")
         else:
@@ -203,44 +230,46 @@ def main() -> int:
         print("check-migration-numbers: no new numbered migrations")
         return 0
 
-    # number (as int string, so 0042 == 42) -> labels of files that already use it
-    taken: dict[str, list[str]] = {}
-    raw_numbers: set[str] = set()
+    # (scope, number as int) -> labels of files that already use it; 0042 and 42 are the same.
+    taken: dict[tuple[str, int], list[str]] = {}
+    numbers_by_scope: dict[str, set[str]] = {}
 
     def claim(path: str, label: str) -> None:
-        number = number_of(path, pattern)
-        if number is not None:
-            raw_numbers.add(number)
-            taken.setdefault(str(int(number)), []).append(f"{label}: {path}")
+        found = number_of(path, pattern)
+        if found is not None:
+            digits, scope = found
+            numbers_by_scope.setdefault(scope, set()).add(digits)
+            taken.setdefault((scope, int(digits)), []).append(f"{label}: {path}")
 
     for path in sorted(base_paths):
         if matches(path, globs):
             claim(path, base)
 
     if not args.no_prs:
-        others, warning = open_pr_migrations(root, branch, globs, base_paths)
-        if warning:
+        others, warnings = open_pr_migrations(root, branch, head_sha, globs, base_paths, set(added))
+        for warning in warnings:
             print(f"warning: {warning}", file=sys.stderr)
         for pr_number, head, path in others:
             claim(path, f"PR #{pr_number} ({head})")
 
-    mine: dict[str, list[str]] = {}
+    mine: dict[tuple[str, int], list[str]] = {}
     for path in added:
-        number = number_of(path, pattern) or "0"
-        raw_numbers.add(number)
-        mine.setdefault(str(int(number)), []).append(path)
+        digits, scope = number_of(path, pattern)  # type: ignore[misc]
+        numbers_by_scope.setdefault(scope, set()).add(digits)
+        mine.setdefault((scope, int(digits)), []).append(path)
 
     collisions = 0
     for path in added:
-        number = str(int(number_of(path, pattern) or "0"))
-        clashes = taken.get(number, []) + [f"this branch: {other}" for other in mine[number] if other != path]
+        digits, scope = number_of(path, pattern)  # type: ignore[misc]
+        key = (scope, int(digits))
+        clashes = taken.get(key, []) + [f"this branch: {other}" for other in mine[key] if other != path]
         if not clashes:
-            print(f"ok: {path} (number {number_of(path, pattern)} is free)")
+            print(f"ok: {path} (number {digits} is free)")
             continue
         collisions += 1
-        free = next_free(raw_numbers)
-        raw_numbers.add(free)
-        print(f"COLLISION: {path} uses number {number_of(path, pattern)}, also used by:")
+        free = next_free(numbers_by_scope[scope])
+        numbers_by_scope[scope].add(free)
+        print(f"COLLISION: {path} uses number {digits}, also used by:")
         for clash in clashes:
             print(f"  - {clash}")
         print(f"  next free number: {free}")
@@ -248,6 +277,15 @@ def main() -> int:
         print(f"\n{collisions} migration number collision(s). Renumber before merging.")
         return 1
     return 0
+
+
+def main() -> int:
+    """Exit 2 on unexpected errors so callers never read a crash as a collision (exit 1)."""
+    try:
+        return run()
+    except Exception as error:  # noqa: BLE001 - report every unexpected failure as exit 2
+        print(f"check-migration-numbers: unexpected error: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
