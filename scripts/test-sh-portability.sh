@@ -114,6 +114,14 @@ printf '%s' "$OUTPUT" | grep -q 'warning: shellcheck and checkbashisms are not i
 check shellcheck "$MIN_BIN"
 [ "$STATUS" -eq 2 ] || fail "missing explicit engine exited $STATUS"
 
+# A shellcheck that fails to run (exit >= 2) is an error, never a clean result.
+BROKEN_BIN="$TEST_DIR/broken-bin"
+mkdir -p "$BROKEN_BIN"
+printf '#!/bin/sh\necho "internal error" >&2\nexit 3\n' > "$BROKEN_BIN/shellcheck"
+chmod +x "$BROKEN_BIN/shellcheck"
+check shellcheck "$BROKEN_BIN:$PATH"
+[ "$STATUS" -eq 2 ] || fail "failing shellcheck exited $STATUS instead of 2: $OUTPUT"
+
 # Clean input exits 0 with no output.
 set +e
 OUTPUT="$(cd "$FX" && python3 "$CHECK" --engine builtin clean.sh bash.sh 2>&1)"

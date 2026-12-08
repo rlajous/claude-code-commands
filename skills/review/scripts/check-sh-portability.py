@@ -261,12 +261,20 @@ def run_shellcheck(snippet: Snippet, file: Path) -> list[str]:
     result = subprocess.run(
         ["shellcheck", "-s", "sh", "-f", "gcc", "-S", "warning", str(file)], capture_output=True, text=True
     )
+    # shellcheck: 0 clean, 1 issues found; anything else means it could not check the snippet.
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"shellcheck failed (exit {result.returncode}): {result.stderr.strip()[:300]}")
     findings = []
     for line in result.stdout.splitlines():
         match = re.match(r"^.*?:(\d+):\d+: \w+: (.*) \[SC(\d+)\]$", line)
         if not match:
             continue
         code = int(match.group(3))
+        if 1000 <= code < 2000:
+            # A parse error stops shellcheck from analyzing the rest of the snippet: say so.
+            location = report(snippet, int(match.group(1)) - 1, f"SC{code}: {match.group(2)}")
+            print(f"warning: could not fully check {location}; review it by hand", file=sys.stderr)
+            continue
         if not (3000 <= code < 4000 or code in PORTABILITY_CODES):
             continue
         findings.append(report(snippet, int(match.group(1)) - 1, f"SC{code}: {match.group(2)}"))
@@ -275,6 +283,9 @@ def run_shellcheck(snippet: Snippet, file: Path) -> list[str]:
 
 def run_checkbashisms(snippet: Snippet, file: Path) -> list[str]:
     result = subprocess.run(["checkbashisms", "-f", str(file)], capture_output=True, text=True)
+    # checkbashisms: 0 clean, 1 bashisms found; anything else is a failure to check.
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"checkbashisms failed (exit {result.returncode}): {result.stderr.strip()[:300]}")
     findings = []
     for line in (result.stdout + result.stderr).splitlines():
         match = re.match(r"^possible bashism in .* line (\d+) \((.*)\):", line)
@@ -329,10 +340,15 @@ def changed_files(repo: Path, base: str, head: str) -> tuple[list[tuple[str, str
     added: dict[str, set[int]] = {}
     for name in filter(None, names.stdout.decode("utf-8", errors="replace").split("\0")):
         shown = run("show", f"{head}:{name}")
-        if shown.returncode != 0 or b"\0" in shown.stdout[:8000]:
-            continue
+        if shown.returncode != 0:
+            raise RuntimeError(f"git show {head}:{name} failed: {shown.stderr.decode(errors='replace').strip()}")
+        if b"\0" in shown.stdout[:8000]:
+            continue  # binary file
         files.append((name, shown.stdout.decode("utf-8", errors="replace")))
-        hunks = run("diff", "-U0", start, head, "--", name).stdout.decode("utf-8", errors="replace")
+        diff = run("diff", "-U0", start, head, "--", name)
+        if diff.returncode != 0:
+            raise RuntimeError(f"git diff for {name} failed: {diff.stderr.decode(errors='replace').strip()}")
+        hunks = diff.stdout.decode("utf-8", errors="replace")
         lines: set[int] = set()
         for match in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", hunks, re.M):
             first, count = int(match.group(1)), int(match.group(2) or "1")
