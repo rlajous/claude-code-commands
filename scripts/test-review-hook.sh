@@ -188,6 +188,24 @@ fi
 [ ! -s "$FAILURE_DIR/.git-workflow/.git-workflow-reviewed-shas" ] || fail "serialization failure recorded reviewed SHA"
 [ -n "$(invoke "$FAILURE_DIR" "git push")" ] || fail "failed delivery was not retryable"
 
+PORTABILITY_DIR="$TEST_DIR/portability"
+git -C "$TEST_DIR" init -q "$PORTABILITY_DIR"
+git -C "$PORTABILITY_DIR" config user.name "Git Workflow Test"
+git -C "$PORTABILITY_DIR" config user.email "git-workflow@example.invalid"
+mkdir -p "$PORTABILITY_DIR/.git-workflow"
+printf 'review-on-commit: true\n' > "$PORTABILITY_DIR/.git-workflow/git-workflow.local.md"
+printf '#!/bin/sh\nif [[ -n "$1" ]]; then echo yes; fi\n' > "$PORTABILITY_DIR/run.sh"
+printf '#!/usr/bin/env bash\nif [[ -n "$1" ]]; then echo yes; fi\n' > "$PORTABILITY_DIR/bash-ok.sh"
+git -C "$PORTABILITY_DIR" add run.sh bash-ok.sh
+git -C "$PORTABILITY_DIR" commit -qm "scripts"
+PORTABILITY_PAYLOAD="$(invoke "$PORTABILITY_DIR" "git commit -m scripts" claude)"
+PORTABILITY_SECTION="$(printf '%s\n' "$PORTABILITY_PAYLOAD" | sed -n '/^----- POSIX sh portability/,$p')"
+[ -n "$PORTABILITY_SECTION" ] || fail "bashism in an sh script was not reported"
+printf '%s' "$PORTABILITY_SECTION" | grep -q '^run.sh:2: ' || fail "portability finding lacks file and line"
+if printf '%s' "$PORTABILITY_SECTION" | grep -q 'bash-ok.sh'; then
+  fail "bash script was checked as sh"
+fi
+
 python3 - "$ROOT_DIR" <<'PY' || fail "host hook descriptors are inconsistent"
 import json
 import pathlib

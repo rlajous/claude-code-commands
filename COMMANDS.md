@@ -222,6 +222,12 @@ When several branches add database migrations at once, set `migrations.glob` in
 against the base and every other open PR, then suggests the next free number. Run it by hand with
 `bash scripts/check-migration-numbers.sh --base origin/main`. See
 [Configuration](CONFIGURATION.md#migrations).
+### Bashisms in shell that runs under `sh`
+
+`/review`, `/review-watch`, and the commit-review hook run
+`skills/review/scripts/check-sh-portability.py` on changed `sh` scripts, CodeBuild buildspecs,
+Dockerfile `RUN` instructions, and YAML shell blocks. It uses `shellcheck -s sh` when installed and
+falls back with a warning otherwise. See [sh portability](skills/review/references/sh-portability.md).
 
 ### Review Automation Flow
 

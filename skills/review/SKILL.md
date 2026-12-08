@@ -108,9 +108,9 @@ Categorize changed files for prioritized review:
 - `dist/`, `build/`, `.next/`, `__pycache__/`
 - Files with `// @generated` or `# auto-generated` headers
 
-**Never skip migration files:**
+**Never skip migration files:** Migration SQL files (`migrations/`, `*migration*.sql`, or SQL files altering schema/data) must always be reviewed regardless of size. Migrations can contain destructive schema changes (DROP TABLE, ALTER COLUMN, etc.) that are critical to catch during review.
 
-Migration SQL files (`migrations/`, `*migration*.sql`, or SQL files altering schema/data) must always be reviewed regardless of size. Migrations can contain destructive schema changes (DROP TABLE, ALTER COLUMN, etc.) that are critical to catch during review.
+**Shell that runs under `sh`:** when the PR changes `.sh` scripts, CodeBuild `buildspec*.yml`, Dockerfiles, or YAML with shell blocks, run `python3 "{SKILL_DIR}/scripts/check-sh-portability.py" --range {baseRefOid} {headRefOid}` (needs the repo locally; else pass the changed files). It runs `shellcheck -s sh` (or `checkbashisms`, or built-in patterns with a degraded warning) on code whose interpreter is sh and flags `<<<`, `[[`, arrays, `source`, `function`. Report each finding as HIGH: it fails only where sh runs (CI, containers, CodeBuild). Details: `references/sh-portability.md`.
 
 **For large PRs (30+ changed files):**
 

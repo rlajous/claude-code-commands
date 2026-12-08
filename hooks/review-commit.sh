@@ -212,6 +212,30 @@ if [ "$DIFF_LINES" -gt "$MAX_DIFF_LINES" ]; then
 ... (diff truncated; $DIFF_LINES lines total — read the files directly for the rest)"
 fi
 
+# POSIX sh portability: shell code that runs under sh (sh shebangs, buildspecs, Dockerfile RUN,
+# `shell: sh` steps, `sh -c` strings) must not use bashisms. Never fail the hook over this check.
+PORTABILITY_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/skills/review/scripts/check-sh-portability.py"
+if [ -f "$PORTABILITY_SCRIPT" ]; then
+  set +e
+  PORTABILITY_OUTPUT="$("$PYTHON_BIN" "$PORTABILITY_SCRIPT" --repo "$PROJECT_DIR" --range "$DIFF_BASE" "$HEAD_SHA" 2>&1)"
+  PORTABILITY_STATUS=$?
+  set -e
+  if [ "$PORTABILITY_STATUS" -eq 1 ]; then
+    PAYLOAD="$PAYLOAD
+
+----- POSIX sh portability (these lines run under sh, not bash) -----
+$PORTABILITY_OUTPUT"
+  elif [ "$PORTABILITY_STATUS" -ne 0 ]; then
+    PAYLOAD="$PAYLOAD
+
+(POSIX sh portability check could not run: $PORTABILITY_OUTPUT)"
+  elif [ -n "$PORTABILITY_OUTPUT" ]; then
+    PAYLOAD="$PAYLOAD
+
+(POSIX sh portability: $PORTABILITY_OUTPUT)"
+  fi
+fi
+
 if [ "$HOST_KIND" = "codex" ]; then
   REVIEW_CONTEXT="Background review of newly committed or pushed changes. Review this diff, delegate non-trivial analysis to the pr-reviewer project agent, surface only real issues, and then continue the user's request:
 
