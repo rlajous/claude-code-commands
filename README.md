@@ -212,6 +212,9 @@ Claude registers `hooks/claude-hooks.json`; Codex discovers `hooks/hooks.json`. 
 ## Safe `rm` guard
 
 On by default. A `PreToolUse` hook blocks `rm` when a path argument expands an unguarded variable (`rm -rf $D/*`, `rm $X`) and suggests `"${VAR:?}"` or a literal path. Opt out with `safe-rm: false` in `.git-workflow/git-workflow.local.md`. See [HOOKS.md](HOOKS.md#safe-rm-guard).
+## Stacked PRs
+
+Avoid stacking PRs when they can branch from `main`. When a stack is needed, `scripts/merge-chain.sh --dry-run 41 42 43` previews and `--merge` squash-merges the chain, rebasing each next PR onto `main` and waiting for it to be mergeable. See [Stacked PRs](docs/STACKED_PRS.md).
 
 ## Updating safely
 

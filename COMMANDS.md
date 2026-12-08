@@ -229,6 +229,12 @@ against the base and every other open PR, then suggests the next free number. Ru
 `skills/review/scripts/check-sh-portability.py` on changed `sh` scripts, CodeBuild buildspecs,
 Dockerfile `RUN` instructions, and YAML shell blocks. It uses `shellcheck -s sh` when installed and
 falls back with a warning otherwise. See [sh portability](skills/review/references/sh-portability.md).
+### Stacked PR Flow
+
+Prefer branching every PR from `main`. If a stack is unavoidable, land it with
+`scripts/merge-chain.sh --dry-run <prs...>` and then `--merge`: it squash-merges the first PR,
+rebases each next one onto `main`, retargets it, waits until it is mergeable, and merges it with
+`--match-head-commit`. See [Stacked PRs](docs/STACKED_PRS.md).
 
 ### Review Automation Flow
 

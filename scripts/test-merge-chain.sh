@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Behavior tests for scripts/merge-chain.sh against a local bare remote and a fake gh that
+# squash-merges with real Git objects.
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+SCRIPT="$ROOT_DIR/scripts/merge-chain.sh"
+TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "${TEST_DIR:?}"' EXIT
+
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
+
+ORIGIN="$TEST_DIR/origin.git"
+WORK="$TEST_DIR/work"
+STATE="$TEST_DIR/state"
+FAKE_BIN="$TEST_DIR/bin"
+mkdir -p "$STATE" "$FAKE_BIN"
+export GIT_AUTHOR_NAME="Git Workflow Test" GIT_AUTHOR_EMAIL="git-workflow@example.invalid"
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+
+git init -q --bare -b main "$ORIGIN"
+git clone -q "$ORIGIN" "$WORK" 2>/dev/null
+cd "$WORK"
+git checkout -q -b main
+printf 'base\n' > app.txt && git add app.txt && git commit -qm base && git push -q origin main
+# Stack: a (from main) -> b (from a) -> c (from b), each touching its own file.
+git checkout -q -b a && printf 'a\n' > a.txt && git add a.txt && git commit -qm "a" && git push -q origin a
+git checkout -q -b b && printf 'b\n' > b.txt && git add b.txt && git commit -qm "b" && git push -q origin b
+git checkout -q -b c && printf 'c\n' > c.txt && git add c.txt && git commit -qm "c" && git push -q origin c
+git checkout -q main
+
+# PR state files: <n>.branch, <n>.base, <n>.state. Fake mergeability: $STATE/<n>.merge (default CLEAN).
+for spec in "1 a main" "2 b a" "3 c b"; do
+  set -- $spec
+  printf '%s' "$2" > "$STATE/$1.branch"; printf '%s' "$3" > "$STATE/$1.base"; printf 'OPEN' > "$STATE/$1.state"
+done
+
+cat > "$FAKE_BIN/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+S="$MERGE_CHAIN_STATE"; O="$MERGE_CHAIN_ORIGIN"
+printf '%s\n' "$*" >> "$S/calls.log"
+[ "$1" = pr ] || exit 1
+sub="$2"; n="$3"; shift 3
+branch="$(cat "$S/$n.branch")"
+case "$sub" in
+  view)
+    head="$(git --git-dir="$O" rev-parse "refs/heads/$branch")"
+    merge="$(cat "$S/$n.merge" 2>/dev/null || printf CLEAN)"
+    mergeable=MERGEABLE; [ "$merge" = DIRTY ] && mergeable=CONFLICTING
+    printf '{"state":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeable":"%s","mergeStateStatus":"%s"}\n' \
+      "$(cat "$S/$n.state")" "$branch" "$head" "$(cat "$S/$n.base")" "$mergeable" "$merge" ;;
+  edit)
+    [ "$1" = --base ] && printf '%s' "$2" > "$S/$n.base" ;;
+  merge)
+    [ "$1" = --squash ] && [ "$2" = --match-head-commit ] || { echo "unexpected merge args" >&2; exit 1; }
+    head="$(git --git-dir="$O" rev-parse "refs/heads/$branch")"
+    [ "$3" = "$head" ] || { echo "head mismatch" >&2; exit 1; }
+    [ "$(cat "$S/$n.base")" = main ] || { echo "base is not main" >&2; exit 1; }
+    main="$(git --git-dir="$O" rev-parse refs/heads/main)"
+    git --git-dir="$O" merge-base --is-ancestor "$main" "$head" || { echo "not based on main" >&2; exit 1; }
+    squash="$(git --git-dir="$O" commit-tree "$head^{tree}" -p "$main" -m "squash #$n")"
+    git --git-dir="$O" update-ref refs/heads/main "$squash"
+    printf 'MERGED' > "$S/$n.state" ;;
+esac
+GH
+chmod +x "$FAKE_BIN/gh"
+export PATH="$FAKE_BIN:$PATH" MERGE_CHAIN_STATE="$STATE" MERGE_CHAIN_ORIGIN="$ORIGIN"
+
+# No mode: refuses, merges nothing.
+if bash "$SCRIPT" 1 2 3 >/dev/null 2>&1; then fail "ran without --merge or --dry-run"; fi
+grep -q '^pr merge' "$STATE/calls.log" 2>/dev/null && fail "merged without --merge"
+
+# Dry run: prints the plan, changes nothing.
+DRY="$(bash "$SCRIPT" --dry-run 1 2 3)"
+printf '%s' "$DRY" | grep -q '\[dry-run\] gh pr merge 1 --squash --match-head-commit' || fail "dry run lacks merge plan: $DRY"
+printf '%s' "$DRY" | grep -q '\[dry-run\] git rebase --onto origin/main' || fail "dry run lacks rebase plan"
+grep -qE '^pr (merge|edit)' "$STATE/calls.log" && fail "dry run mutated PRs"
+[ "$(git --git-dir="$ORIGIN" rev-list --count main)" = 1 ] || fail "dry run changed main"
+
+# Invalid inputs.
+if bash "$SCRIPT" --merge abc >/dev/null 2>&1; then fail "accepted a non-numeric PR"; fi
+if bash "$SCRIPT" --dry-run 2 3 >/dev/null 2>&1; then fail "accepted a chain whose first PR does not target main"; fi
+
+# A PR that is not stacked on the previous one is rejected before any change.
+git -C "$WORK" checkout -q -b d main && printf 'd\n' > "$WORK/d.txt" && git -C "$WORK" add d.txt \
+  && git -C "$WORK" commit -qm d && git -C "$WORK" push -q origin d && git -C "$WORK" checkout -q main
+printf 'd' > "$STATE/4.branch"; printf 'a' > "$STATE/4.base"; printf 'OPEN' > "$STATE/4.state"
+if bash "$SCRIPT" --merge --interval 0 --timeout 0 1 4 > "$TEST_DIR/unstacked.log" 2>&1; then fail "accepted an unstacked chain"; fi
+grep -q 'is not stacked' "$TEST_DIR/unstacked.log" || fail "unstacked chain not explained: $(cat "$TEST_DIR/unstacked.log")"
+[ "$(cat "$STATE/1.state")" = OPEN ] || fail "unstacked chain merged PR #1"
+
+# A conflict on the last PR stops before merging it and prints how to finish.
+printf 'DIRTY' > "$STATE/3.merge"
+if bash "$SCRIPT" --merge --interval 0 --timeout 0 1 2 3 > "$TEST_DIR/dirty.log" 2>&1; then fail "conflicting PR did not stop the chain"; fi
+grep -q 'has conflicts' "$TEST_DIR/dirty.log" || fail "conflict not reported: $(cat "$TEST_DIR/dirty.log")"
+for n in 1 2; do
+  [ "$(cat "$STATE/$n.state")" = MERGED ] || fail "PR #$n was not merged before the conflict: $(cat "$TEST_DIR/dirty.log")"
+  [ "$(cat "$STATE/$n.base")" = main ] || fail "PR #$n base not changed to main"
+done
+[ "$(cat "$STATE/3.state")" = OPEN ] || fail "conflicting PR was merged"
+[ "$(cat "$STATE/3.base")" = main ] || fail "PR #3 was not retargeted before the wait"
+rm -f "$STATE/3.merge"
+
+# Resume from #3: already rebased onto main, so it merges directly.
+bash "$SCRIPT" --merge --interval 0 --timeout 0 3 > "$TEST_DIR/merge.log" 2>&1 || fail "resume failed: $(cat "$TEST_DIR/merge.log")"
+[ "$(cat "$STATE/3.state")" = MERGED ] || fail "PR #3 not merged on resume"
+git -C "$WORK" fetch -q origin
+[ "$(git -C "$WORK" rev-list --count origin/main)" = 4 ] || fail "main should have base + 3 squash commits"
+for f in a.txt b.txt c.txt; do
+  git -C "$WORK" cat-file -e "origin/main:$f" || fail "$f missing on main"
+done
+git -C "$WORK" cat-file -e "origin/main:d.txt" 2>/dev/null && fail "unrelated PR content reached main"
+# Each rebased branch carries only its own commit on top of the previous squash.
+[ "$(git -C "$WORK" rev-list --count origin/main~2..origin/b)" = 1 ] || fail "b was not rebased onto main"
+[ "$(git -C "$WORK" rev-list --count origin/main~1..origin/c)" = 1 ] || fail "c was not rebased onto main"
+grep -q -- '--match-head-commit' "$STATE/calls.log" || fail "merge did not pin the head commit"
+[ "$(git -C "$WORK" worktree list | wc -l | tr -d ' ')" = 1 ] || fail "temporary worktree left behind"
+
+printf 'ok: merge-chain refuses without --merge, dry-runs, rejects unstacked chains, stops on conflict, and squash-merges a stack\n'
