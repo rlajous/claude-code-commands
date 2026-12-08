@@ -188,6 +188,7 @@ cURL evidence, focused before/after code, risks, rollout, rollback, and verifica
 The canonical instructions live in `agents/*.md`; generated Codex definitions live in `.codex/agents/*.toml`.
 
 - `review` starts the specialized review agents in parallel and waits for all findings.
+- When a bot reviewer such as CodeRabbit does not review a PR (rate limit, skipped, paused, summary only, or nothing after ~15 minutes), `review`, `review-watch`, and `finish` fall back to `pr-reviewer` + `silent-failure-hunter` (+ `pr-test-analyzer` when tests change). A self-review of the diff does not count, and the PR notes that agents reviewed it. See [the policy](skills/review/references/agent-review-policy.md).
 - `release` uses `release-validator` and uses `version-delta-analyst` when a dependency, framework, or API version changed.
 - `start-qa` delegates sufficiently large plans to `qa-executor`.
 - Routine edits remain in the main session.

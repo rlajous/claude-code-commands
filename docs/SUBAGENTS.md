@@ -18,6 +18,7 @@ Git Workflow includes eight specialized agents. The Markdown files in `agents/` 
 The workflow skills delegate to these agents when appropriate:
 
 - `/review` in Claude or `$review` in Codex fans out to the review specialists and waits for every report.
+- When a bot reviewer (CodeRabbit or similar) does not review a PR, `/review`, `/review-watch`, and `/finish` run `pr-reviewer` + `silent-failure-hunter` (+ `pr-test-analyzer` when tests change) as the review. A self-review of the diff does not count. See [agent review policy](../skills/review/references/agent-review-policy.md).
 - `/release` or `$release` delegates release validation and, when dependencies or APIs changed, version-delta analysis.
 - `/start-qa` or `$start-qa` delegates large QA plans to `qa-executor`.
 

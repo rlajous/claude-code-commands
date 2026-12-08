@@ -10,6 +10,14 @@
   `$CODEX_HOME/skills` are adopted into the store, and claude.ai synced skills are shared with
   non-Claude agents.
 
+### Changed
+
+- Make agent review mandatory when a bot reviewer such as CodeRabbit does not review a PR (rate
+  limit, skipped, paused, summary only, or no review after about 15 minutes): `/review`,
+  `/review-watch`, and `/finish` run `pr-reviewer` + `silent-failure-hunter` (+ `pr-test-analyzer`
+  when tests change), state that a self-review of the diff does not count, and note in the PR that
+  agents reviewed it.
+
 ## 2.8.0
 
 ### Added

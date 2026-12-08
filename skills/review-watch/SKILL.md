@@ -86,11 +86,13 @@ stop with the resolved path instead of silently dropping the deterministic check
 
 Collect all Tier-1 findings with file, line, and the rule that fired. Anything at severity `error`/BLOCKING/HIGH is a **blocker**.
 
-**If Tier 1 found blockers → go straight to Step 6 and post REQUEST_CHANGES with those findings. Skip Tier 2** (do not spend the expensive review when there are already known errors to fix). This is the cost gate.
+**If Tier 1 found blockers → go straight to Step 6 and post REQUEST_CHANGES with those findings. Skip Tier 2** (do not spend the expensive review when there are already known errors to fix). This is the cost gate. **Exception:** when no bot reviewer (CodeRabbit or similar) reviewed this head SHA, the agent review is mandatory, so run Tier 2 anyway and post the Tier-1 blockers together with its findings. The head counts as reviewed only after that agent review ran.
 
 ## Step 5: Tier 2 — Full Review Fan-out (only when Tier 1 is clean)
 
 Run the standard review: delegate, through the active host's subagent mechanism, to the specialized reviewers used by the `review` skill (`pr-reviewer` always; `silent-failure-hunter`, `type-design-analyzer`, `pr-test-analyzer`, `comment-analyzer` by changed-file type), in parallel (Claude Code: Sonnet workers, at most two at a time; run every applicable specialist in batches). Hand each the PR number/repo, `baseRefOid` as `BASE_SHA`, `headRefOid` as `HEAD_SHA`, the changed-file list, and the diff.
+
+When a bot reviewer (CodeRabbit or similar) did not review this head SHA, Tier 2 is mandatory, never skipped as "already reviewed", and must include `pr-reviewer` and `silent-failure-hunter` (plus `pr-test-analyzer` when tests change). A self-review of the diff does not count. Follow `{SKILL_DIR}/../review/references/agent-review-policy.md`, including the PR note that agents reviewed it.
 
 Aggregate and de-duplicate their findings. Keep only findings with **confidence ≥ 80** and drop the false-positive classes (pre-existing, linter-catchable, intentionally-silenced, formatter-style, speculative) — the same bar as the `review` skill. Assign each survivor a severity (BLOCKING / HIGH / MEDIUM / LOW).
 
@@ -146,7 +148,7 @@ When the PR is clean (`HAS_BLOCKING=false`, whether the posted event is `APPROVE
 
 ## Step 8: Record and Loop
 
-Append `repo#number@headRefOid` to `.git-workflow/.review-watch-reviewed` so this exact head SHA is not reviewed again. Remove the PR from the daemon queue file if you were draining it.
+Append `repo#number@headRefOid` to `.git-workflow/.review-watch-reviewed` so this exact head SHA is not reviewed again. When no bot reviewer reviewed the head, record it only after the mandatory Tier 2 agent review ran; otherwise leave it out so the next run reviews it. Remove the PR from the daemon queue file if you were draining it.
 
 The **loop is head-SHA driven**: when the author pushes a fix, the daemon detects the new head SHA and re-queues the PR; running this skill again reviews only the new SHA. Repeat REQUEST_CHANGES → author fixes → re-review until a round posts APPROVE. Never re-review an unchanged SHA (the ledger prevents it).
 
