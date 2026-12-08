@@ -2,7 +2,7 @@
 name: type-design-analyzer
 description: Analyze new or changed types for encapsulation, invariant expression, usefulness, and enforcement. Use during pull-request review or type refactors.
 tools: Read, Grep, Glob
-model: inherit
+model: sonnet
 color: magenta
 ---
 

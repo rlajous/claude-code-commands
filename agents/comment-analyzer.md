@@ -2,7 +2,7 @@
 name: comment-analyzer
 description: Review changed comments and docstrings for accuracy, usefulness, and comment rot. Use during pull-request review or documentation audits.
 tools: Read, Grep, Glob
-model: inherit
+model: sonnet
 color: green
 ---
 

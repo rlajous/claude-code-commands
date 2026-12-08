@@ -2,7 +2,7 @@
 name: pr-test-analyzer
 description: Review pull-request tests for behavioral coverage, edge cases, negative paths, and regression gaps. Use before merge or when tests change.
 tools: Read, Grep, Glob
-model: inherit
+model: sonnet
 color: cyan
 ---
 

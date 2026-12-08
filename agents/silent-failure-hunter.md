@@ -2,7 +2,7 @@
 name: silent-failure-hunter
 description: Review changed code for swallowed errors, overly broad catches, misleading fallbacks, and failures that are logged but not surfaced. Use during pull-request review or when the user asks specifically about error handling.
 tools: Read, Grep, Glob
-model: inherit
+model: sonnet
 color: yellow
 ---
 
