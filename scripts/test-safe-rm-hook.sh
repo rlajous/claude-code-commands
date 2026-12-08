@@ -55,6 +55,21 @@ expect_block '/bin/rm -rf $D'
 expect_block 'true || rm -rf $D'
 expect_block 'ls | xargs echo; rm $1'
 expect_block $'echo start\nrm -rf $BUILD_DIR'
+expect_block 'for d in a b; do rm -rf $d/*; done'
+expect_block 'if [ -n "$X" ]; then rm -rf $X; fi'
+expect_block 'f() { rm -rf $1; }'
+expect_block '! rm $X'
+expect_block 'nice -n 10 rm -rf $X'
+expect_block 'sudo -u root rm $X'
+expect_block 'env -u V rm $X'
+expect_block 'timeout 5 rm -rf $X'
+expect_block 'find . -name x | xargs -0 rm -rf $PREFIX'
+expect_block 'D=; rm -rf ${D?}/*'
+expect_block 'bash -c "rm -rf $D/*"'
+expect_block "sh -c 'rm -rf \$D'"
+expect_block 'eval "rm -rf $D"'
+expect_block $'bash <<EOF\nrm -rf $D/*\nEOF'
+expect_block $'sh <<\'EOF\'\nrm -rf $D/*\nEOF'
 
 # The message shows the guarded form.
 run_hook 'rm -rf $D/*'
@@ -80,12 +95,23 @@ expect_allow $'cat > script.sh <<\'EOF\'\nrm -rf $D/*\nEOF\nchmod +x script.sh'
 expect_allow $'cat <<-EOF > x\n\trm $X\n\tEOF'
 expect_allow 'rm -rf "$(mktemp -d)"'
 expect_allow 'firmware --check $X'
+expect_allow $'git commit -m "$(cat <<\'EOF\'\nfix: avoid "cd x && rm -rf $D" in docs\nEOF\n)"'
+expect_allow $'gh pr create --body "$(cat <<\'EOF\'\nRun "rm -rf $D/*" only with a guard (see #38)\nEOF\n)"'
+expect_allow 'rm -rf "${TMPDIR:-/tmp}/build"'
+expect_allow 'rm -f "${CACHE_DIR:=/var/cache/app}/x"'
+expect_allow 'rm -f x 2>"$LOG"'
+expect_allow 'rm x > $OUT'
+expect_allow 'rm -f x 2>&1 >$OUT'
+expect_allow 'ssh host ls'
 
 # Opt-out: project file and environment variable.
 mkdir -p "$TEST_DIR/opted/.git-workflow"
 printf 'safe-rm: false\n' > "$TEST_DIR/opted/.git-workflow/git-workflow.local.md"
 run_hook 'rm -rf $D/*' "$TEST_DIR/opted"
 [ "$STATUS" -eq 0 ] || fail "project opt-out was ignored"
+mkdir -p "$TEST_DIR/opted/sub/dir"
+run_hook 'rm -rf $D/*' "$TEST_DIR/opted/sub/dir"
+[ "$STATUS" -eq 0 ] || fail "project opt-out was ignored from a subdirectory"
 set +e
 payload 'rm -rf $D/*' | GIT_WORKFLOW_SAFE_RM=off python3 "$HOOK" >/dev/null 2>&1
 STATUS=$?

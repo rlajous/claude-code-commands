@@ -4,15 +4,16 @@
 Why: `rm -rf $DIR/*` with an empty or unset DIR becomes `rm -rf /*`. Agents run many shell
 commands with variables they set a few lines earlier, sometimes in another tool call where the
 variable no longer exists. `"${DIR:?}"` makes the shell abort when DIR is empty or unset, so it is
-the only variable form this guard accepts.
+the guard this hook asks for. `${DIR:-/literal}` (a non-empty literal default) is also accepted,
+because it can never expand to nothing.
 
 Contract (shared by Claude Code and Codex): read the hook JSON on stdin, inspect
 `tool_input.command`, and exit 2 with the reason on stderr to block the call. Exit 0 allows it.
 Malformed input exits 1, a non-blocking hook error, so a broken payload never silently passes
 as "checked".
 
-Opt out per project with `safe-rm: false` in `.git-workflow/git-workflow.local.md`, or per session
-with `GIT_WORKFLOW_SAFE_RM=off`.
+Opt out per project with `safe-rm: false` in `.git-workflow/git-workflow.local.md` (found from the
+working directory upward), or per session with `GIT_WORKFLOW_SAFE_RM=off`.
 """
 
 from __future__ import annotations
@@ -23,11 +24,20 @@ import re
 import sys
 from pathlib import Path
 
-# Wrappers that run the next word as the command (`sudo rm`, `command rm`, `env X=1 rm`).
-COMMAND_PREFIXES = {"sudo", "command", "builtin", "exec", "nice", "nohup", "time", "env", "doas"}
+# Words that run a later word as the command (`sudo -u root rm`, `timeout 5 rm`, `env X=1 rm`).
+# Their options may take values, so the guard looks for the first later word that is `rm`.
+WRAPPERS = {
+    "sudo", "doas", "command", "builtin", "exec", "nice", "nohup", "time", "env", "timeout",
+    "xargs", "ionice", "stdbuf", "busybox", "chrt", "setsid", "unbuffer",
+}
+# Shell keywords that can precede a command in the same simple command after splitting on `;`.
+KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ash", "ksh"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-]")
-GUARDED_BRACE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*:?\?")
+GUARDED_BRACE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*:\?")
+LITERAL_DEFAULT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*:[-=]([^$`]+)$")
+REDIRECT = re.compile(r"^[0-9]*(>>?|<<?|&>>?|>&|<&|>\|)")
 OPT_OUT = re.compile(r"^\s*safe-rm:\s*false\s*$", re.I | re.M)
 
 
@@ -44,18 +54,60 @@ class Token:
         return bool(self.raw)
 
 
-def split_commands(command: str) -> list[list[Token]]:
+def substitution_end(command: str, start: int) -> int:
+    """Return the index of the `)` closing the `$(` at `start`.
+
+    Skips quoted text and heredoc bodies inside the substitution, so the common
+    `"$(cat <<'EOF' ... EOF\n)"` commit-message form is one word, whatever its body contains.
+    """
+    i = start + 2
+    depth = 1
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "'":
+            end = command.find("'", i + 1)
+            i = n if end == -1 else end + 1
+            continue
+        if ch == '"':
+            j = i + 1
+            while j < n and command[j] != '"':
+                j += 2 if command[j] == "\\" else 1
+            i = j + 1
+            continue
+        heredoc = re.match(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n", command[i:])
+        if heredoc:
+            delimiter = heredoc.group(1)
+            body_start = i + heredoc.end()
+            end = re.search(r"^[ \t]*" + re.escape(delimiter) + r"[ \t]*$", command[body_start:], re.M)
+            i = n if end is None else body_start + end.end()
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return n - 1
+
+
+def split_commands(command: str) -> tuple[list[list[Token]], list[str]]:
     """Split a Bash command line into simple commands made of raw tokens.
 
-    Splits on `;`, `&`, `|`, newlines, and parentheses outside quotes, skips comments, and skips
-    heredoc bodies so text written into a file (`cat <<EOF ... rm $X ... EOF`) is not mistaken
-    for a command. This is deliberately a small lexer, not a full parser: it only has to find
-    the words of each `rm` invocation.
+    Splits on `;`, `&`, `|`, newlines, and parentheses outside quotes and skips comments. Heredoc
+    bodies are skipped (text written into a file is not a command) unless the heredoc feeds a
+    shell (`bash <<EOF`), in which case the body is returned as a nested script to scan. This is
+    deliberately a small lexer, not a full parser: it only has to find the words of each `rm`.
     """
     commands: list[list[Token]] = []
+    nested: list[str] = []
     current: list[Token] = []
     token = Token()
-    pending_heredocs: list[tuple[str, bool]] = []
+    pending_heredocs: list[tuple[str, bool, bool]] = []
     i = 0
     n = len(command)
 
@@ -95,6 +147,11 @@ def split_commands(command: str) -> list[list[Token]]:
                     token.raw += command[i : i + 2]
                     i += 2
                     continue
+                if command.startswith("$(", i):
+                    end = substitution_end(command, i)
+                    token.raw += command[i : end + 1]
+                    i = end + 1
+                    continue
                 if command[i] == "$":
                     token.expansions.append(len(token.raw))
                 token.raw += command[i]
@@ -104,21 +161,16 @@ def split_commands(command: str) -> list[list[Token]]:
             continue
         if ch == "$":
             token.expansions.append(len(token.raw))
-            # Keep `$(...)`, `${...}` and `$((...))` inside one word.
-            if i + 1 < n and command[i + 1] in "({":
-                close = ")" if command[i + 1] == "(" else "}"
-                depth = 0
-                j = i + 1
-                while j < n:
-                    if command[j] == command[i + 1]:
-                        depth += 1
-                    elif command[j] == close:
-                        depth -= 1
-                        if depth == 0:
-                            break
-                    j += 1
-                token.raw += command[i : j + 1]
-                i = j + 1
+            if command.startswith("$(", i):
+                end = substitution_end(command, i)
+                token.raw += command[i : end + 1]
+                i = end + 1
+                continue
+            if command.startswith("${", i):
+                end = command.find("}", i)
+                end = n - 1 if end == -1 else end
+                token.raw += command[i : end + 1]
+                i = end + 1
                 continue
             token.raw += ch
             i += 1
@@ -139,22 +191,30 @@ def split_commands(command: str) -> list[list[Token]]:
             while k < n and command[k] not in " \t\n;&|<>()":
                 k += 1
             delimiter = command[j:k].strip("'\"").replace("\\", "")
+            first = os.path.basename(current[0].raw.strip("'\"")) if current else ""
             if delimiter:
-                pending_heredocs.append((delimiter, strip_tabs))
+                pending_heredocs.append((delimiter, strip_tabs, first in SHELLS))
             i = k
             continue
         if ch == "\n":
             end_command()
             i += 1
-            # Skip heredoc bodies that start after this line.
-            for delimiter, strip_tabs in pending_heredocs:
+            for delimiter, strip_tabs, feeds_shell in pending_heredocs:
+                body: list[str] = []
                 while i < n:
                     end = command.find("\n", i)
                     line = command[i:] if end == -1 else command[i:end]
                     i = n if end == -1 else end + 1
                     if (line.lstrip("\t") if strip_tabs else line) == delimiter:
                         break
+                    body.append(line)
+                if feeds_shell:
+                    nested.append("\n".join(body))
             pending_heredocs = []
+            continue
+        if ch == "&" and token.raw.endswith((">", "<")):
+            token.raw += ch  # `2>&1`, `<&3`: part of a redirect, not a separator.
+            i += 1
             continue
         if ch in ";&|()":
             end_command()
@@ -167,11 +227,11 @@ def split_commands(command: str) -> list[list[Token]]:
         token.raw += ch
         i += 1
     end_command()
-    return commands
+    return commands, nested
 
 
 def unguarded_expansions(token: Token) -> list[str]:
-    """Return the variable expansions in `token` that are not `${NAME:?}` / `${NAME?}`."""
+    """Return the variable expansions in `token` that can expand to nothing."""
     problems = []
     for index in token.expansions:
         rest = token.raw[index + 1 :]
@@ -181,7 +241,7 @@ def unguarded_expansions(token: Token) -> list[str]:
         if rest.startswith("{"):
             close = rest.find("}")
             inner = rest[1:close] if close != -1 else rest[1:]
-            if GUARDED_BRACE.match(inner):
+            if GUARDED_BRACE.match(inner) or LITERAL_DEFAULT.match(inner):
                 continue
             problems.append("${" + inner + "}")
             continue
@@ -192,40 +252,74 @@ def unguarded_expansions(token: Token) -> list[str]:
     return problems
 
 
+def bare(word: Token) -> str:
+    name = word.raw.strip("'\"")
+    return os.path.basename(name[1:] if name.startswith("\\") else name)
+
+
 def rm_arguments(words: list[Token]) -> list[Token] | None:
     """Return the words after `rm` when this simple command runs rm, else None."""
     index = 0
-    while index < len(words):
-        word = words[index].raw
-        if ASSIGNMENT.match(word):
-            index += 1
-            continue
-        if word in COMMAND_PREFIXES:
-            index += 1
-            # Skip wrapper options such as `sudo -n` or `nice -n 10`.
-            while index < len(words) and words[index].raw.startswith("-"):
-                index += 1
-            continue
-        break
+    while index < len(words) and (ASSIGNMENT.match(words[index].raw) or words[index].raw in KEYWORDS):
+        index += 1
     if index >= len(words):
         return None
-    name = words[index].raw.strip("'\"")
-    if name.startswith("\\"):
-        name = name[1:]
-    if os.path.basename(name) != "rm":
+    if bare(words[index]) in WRAPPERS:
+        for later in range(index + 1, len(words)):
+            if bare(words[later]) == "rm":
+                return words[later + 1 :]
+        return None
+    if bare(words[index]) != "rm":
         return None
     return words[index + 1 :]
 
 
-def find_violations(command: str) -> list[tuple[str, list[str]]]:
+def unquote(raw: str) -> str:
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\"":
+        return raw[1:-1]
+    return raw
+
+
+def nested_scripts(words: list[Token]) -> list[str]:
+    """Return strings a command runs as shell code: `bash -c "..."`, `eval "..."`."""
+    index = 0
+    while index < len(words) and (ASSIGNMENT.match(words[index].raw) or words[index].raw in KEYWORDS):
+        index += 1
+    if index >= len(words):
+        return []
+    name = bare(words[index])
+    if name == "eval":
+        return [" ".join(unquote(word.raw) for word in words[index + 1 :])]
+    if name in SHELLS:
+        for position in range(index + 1, len(words) - 1):
+            option = words[position].raw
+            if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", option):
+                return [unquote(words[position + 1].raw)]
+    return []
+
+
+def find_violations(command: str, depth: int = 0) -> list[tuple[str, list[str]]]:
     """Return `(word, unguarded expansions)` for every risky rm argument in `command`."""
     violations = []
-    for words in split_commands(command):
+    commands, nested = split_commands(command)
+    for words in commands:
+        if depth < 3:
+            for script in nested_scripts(words):
+                violations.extend(find_violations(script, depth + 1))
         arguments = rm_arguments(words)
         if arguments is None:
             continue
         end_of_options = False
+        skip_next = False
         for word in arguments:
+            if skip_next:
+                skip_next = False
+                continue
+            redirect = REDIRECT.match(word.raw)
+            if redirect:
+                # A redirect target is not a path rm deletes; `> file` may also be split.
+                skip_next = redirect.end() == len(word.raw)
+                continue
             if not end_of_options and word.raw == "--":
                 end_of_options = True
                 continue
@@ -234,19 +328,24 @@ def find_violations(command: str) -> list[tuple[str, list[str]]]:
             problems = unguarded_expansions(word)
             if problems:
                 violations.append((word.raw, problems))
+    if depth < 3:
+        for script in nested:
+            violations.extend(find_violations(script, depth + 1))
     return violations
 
 
 def opted_out(cwd: str) -> bool:
     if os.environ.get("GIT_WORKFLOW_SAFE_RM", "").lower() in {"off", "0", "false"}:
         return True
-    for relative in (".git-workflow/git-workflow.local.md", ".claude/git-workflow.local.md"):
-        path = Path(cwd or ".") / relative
-        try:
-            if path.is_file():
-                return bool(OPT_OUT.search(path.read_text(encoding="utf-8", errors="replace")))
-        except OSError:
-            continue
+    directory = Path(cwd or ".").resolve()
+    for candidate in (directory, *directory.parents):
+        for relative in (".git-workflow/git-workflow.local.md", ".claude/git-workflow.local.md"):
+            path = candidate / relative
+            try:
+                if path.is_file():
+                    return bool(OPT_OUT.search(path.read_text(encoding="utf-8", errors="replace")))
+            except OSError:
+                continue
     return False
 
 
