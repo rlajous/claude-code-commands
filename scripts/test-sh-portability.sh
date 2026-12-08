@@ -143,4 +143,76 @@ STATUS=$?
 set -e
 [ "$STATUS" -eq 2 ] || fail "bad range exited $STATUS"
 
+# Built-in rules do not flag valid POSIX look-alikes.
+cat > "$FX/posix-lookalikes.sh" <<'SH'
+#!/bin/sh
+printf '%s\n' "$1" | grep -q '[[:space:]]'
+grep 'foo$' file
+echo "${VAR:-default}" "${N:=1}"
+[ "$a" = "$b" ] && echo same
+SH
+set +e
+OUTPUT="$(cd "$FX" && python3 "$CHECK" --engine builtin posix-lookalikes.sh 2>&1)"
+STATUS=$?
+set -e
+[ "$STATUS" -eq 0 ] || fail "built-in rules flagged valid POSIX: $OUTPUT"
+
+# Dockerfile: each FROM resets SHELL; `RUN [ -f x ]` is shell form, not exec form.
+cat > "$FX/Dockerfile.multi" <<'DOCKER'
+FROM debian AS build
+SHELL ["/bin/bash", "-c"]
+RUN [[ -n "$X" ]] && echo bash-ok
+FROM alpine
+RUN [ -f /x ] && [[ -n "$Y" ]]
+DOCKER
+set +e
+OUTPUT="$(cd "$FX" && python3 "$CHECK" --engine builtin Dockerfile.multi 2>&1)"
+set -e
+printf '%s' "$OUTPUT" | grep -q '^Dockerfile.multi:5: ' || fail "second stage or [ ] RUN not checked: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q '^Dockerfile.multi:3: ' && fail "bash stage checked as sh: $OUTPUT"
+
+# Workflow defaults are read line by line: bash default is not sh, sh default is, and a large
+# file without `shell: sh` finishes quickly (no catastrophic regex backtracking).
+{
+  printf 'defaults:\n  run:\n    shell: bash\n\njobs:\n  a:\n    steps:\n'
+  for i in $(seq 1 400); do printf '      - run: echo %s\n\n' "$i"; done
+  printf '      - run: "[[ -n x ]]"\n'
+} > "$FX/.github/workflows/big.yml"
+START="$(date +%s)"
+set +e
+OUTPUT="$(cd "$FX" && python3 "$CHECK" --engine builtin .github/workflows/big.yml 2>&1)"
+STATUS=$?
+set -e
+[ $(( $(date +%s) - START )) -lt 10 ] || fail "workflow parsing is too slow"
+[ "$STATUS" -eq 0 ] || fail "bash-default workflow checked as sh: $OUTPUT"
+printf 'defaults:\n  run:\n    shell: sh\njobs:\n  a:\n    steps:\n      - run: source ./x\n' > "$FX/.github/workflows/shdefault.yml"
+set +e
+OUTPUT="$(cd "$FX" && python3 "$CHECK" --engine builtin .github/workflows/shdefault.yml 2>&1)"
+set -e
+printf '%s' "$OUTPUT" | grep -q 'shdefault.yml:7: ' || fail "sh default not applied: $OUTPUT"
+
+# Range mode: only lines this change added, measured from the merge base.
+REPO2="$TEST_DIR/repo2"
+git init -q -b main "$REPO2"
+git -C "$REPO2" config user.name "Git Workflow Test"
+git -C "$REPO2" config user.email "git-workflow@example.invalid"
+printf '#!/bin/sh\n[[ -n "$legacy" ]] && echo old\necho base\n' > "$REPO2/legacy.sh"
+git -C "$REPO2" add legacy.sh && git -C "$REPO2" commit -qm base
+git -C "$REPO2" checkout -q -b feature
+printf '#!/bin/sh\n[[ -n "$legacy" ]] && echo old\necho base\necho changed\n' > "$REPO2/legacy.sh"
+git -C "$REPO2" add legacy.sh && git -C "$REPO2" commit -qm "touch legacy"
+git -C "$REPO2" checkout -q main
+printf '#!/bin/sh\nx=$(cat <<< "$1")\n' > "$REPO2/main-only.sh"
+git -C "$REPO2" add main-only.sh && git -C "$REPO2" commit -qm "main moved"
+set +e
+OUTPUT="$(python3 "$CHECK" --engine builtin --repo "$REPO2" --range main feature 2>&1)"
+STATUS=$?
+set -e
+[ "$STATUS" -eq 0 ] || fail "legacy line or base-only file reported: $OUTPUT"
+set +e
+OUTPUT="$(python3 "$CHECK" --engine builtin --repo "$REPO2" --range main feature --all-lines 2>&1)"
+set -e
+printf '%s' "$OUTPUT" | grep -q '^legacy.sh:2: ' || fail "--all-lines did not report the legacy line: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q 'main-only.sh' && fail "file changed only on the base was attributed to the PR"
+
 printf 'ok: sh portability check finds bashisms only where sh runs\n'

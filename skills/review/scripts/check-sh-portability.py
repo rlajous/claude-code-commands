@@ -38,15 +38,15 @@ SH_SHEBANG = re.compile(r"^#!\s*(/usr)?/bin/(env\s+)?(sh|dash|ash)\b|^#!\s*\S*bu
 PORTABILITY_CODES = {2039, 2112, 2113}
 FALLBACK_RULES = [
     (re.compile(r"<<<"), "here-string (<<<) is not POSIX; use a heredoc or printf | cmd"),
-    (re.compile(r"\[\["), "[[ ]] is not POSIX; use [ ] or case"),
+    (re.compile(r"(^|[\s;&|!(])\[\[\s"), "[[ ]] is not POSIX; use [ ] or case"),
     (re.compile(r"(^|[\s;])[A-Za-z_][A-Za-z0-9_]*=\("), "arrays are not POSIX"),
     (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\[|\bdeclare\s+-[aA]\b"), "arrays are not POSIX"),
     (re.compile(r"(^|[\s;])function\s+[A-Za-z_]"), "'function' keyword is not POSIX; use name() { ...; }"),
     (re.compile(r"(^|[\s;&|])source\s"), "'source' is not POSIX; use ."),
-    (re.compile(r"\$'"), "$'...' quoting is not POSIX"),
+    (re.compile(r"(^|[\s=(])\$'"), "$'...' quoting is not POSIX"),
     (re.compile(r"&>"), "&> is not POSIX; use >file 2>&1"),
     (re.compile(r"\[\s[^]]*\s==\s"), "== in [ ] is not POSIX; use ="),
-    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(//?|:[0-9-])"), "${var//...} and ${var:n} are not POSIX"),
+    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(//?|:[0-9]|: -)"), "${var//...} and ${var:n} are not POSIX"),
     (re.compile(r"(^|[\s;])(pushd|popd)\b"), "pushd/popd are not POSIX"),
 ]
 
@@ -124,8 +124,11 @@ def snippets_from_buildspec(path: str, text: str) -> list[Snippet]:
                 i += 1
                 continue
             item = re.match(r"^(\s*)-\s?(.*)$", line)
-            if leading_spaces(line) < key_indent or not item:
+            if leading_spaces(line) < key_indent or (not item and leading_spaces(line) <= key_indent):
                 break
+            if not item:
+                i += 1  # continuation of a multi-line plain scalar; keep scanning the list
+                continue
             code, numbers, i = yaml_block(lines, i, item.group(2), len(item.group(1)))
             snippets.append(Snippet(path, "buildspec command", code, numbers))
     return snippets
@@ -139,6 +142,10 @@ def snippets_from_dockerfile(path: str, text: str) -> list[Snippet]:
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        if re.match(r"^FROM\s", stripped, re.I):
+            shell_is_sh = True  # each stage starts with the default /bin/sh -c
+            i += 1
+            continue
         shell = re.match(r"^SHELL\s+\[\s*\"([^\"]+)\"", stripped, re.I)
         if shell:
             shell_is_sh = bool(re.search(r"(^|/)(sh|dash|ash)$", shell.group(1)))
@@ -160,8 +167,8 @@ def snippets_from_dockerfile(path: str, text: str) -> list[Snippet]:
             numbers.append(i + 1)
         i += 1
         first = re.sub(r"^(--\S+\s+)+", "", parts[0])
-        if first.startswith("["):
-            continue
+        if re.match(r'^\[\s*"', first):
+            continue  # exec form (JSON array) runs no shell
         heredoc = re.match(r"^<<-?\s*['\"]?(\w+)['\"]?\s*$", first)
         if heredoc:
             delimiter = heredoc.group(1)
@@ -178,11 +185,34 @@ def snippets_from_dockerfile(path: str, text: str) -> list[Snippet]:
     return snippets
 
 
+def workflow_default_is_sh(lines: list[str]) -> bool:
+    """True when the top-level `defaults.run.shell` is sh. Line-based: no backtracking regex."""
+    in_defaults = in_run = False
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = leading_spaces(line)
+        if indent == 0:
+            in_defaults = line.split("#", 1)[0].strip() == "defaults:"
+            in_run = False
+            continue
+        if not in_defaults:
+            continue
+        key = line.strip()
+        if key.startswith("run:"):
+            in_run = True
+            continue
+        match = re.match(r"^shell:\s*['\"]?([^'\"#]+)", key)
+        if in_run and match:
+            return match.group(1).strip() in {"sh", "sh -e {0}"}
+    return False
+
+
 def snippets_from_yaml(path: str, text: str) -> list[Snippet]:
     lines = text.splitlines()
     snippets: list[Snippet] = []
     workflow = "/.github/workflows/" in "/" + path
-    default_sh = bool(re.search(r"^defaults:\s*\n\s+run:\s*\n(\s+.*\n)*?\s+shell:\s*sh\b", text, re.M))
+    default_sh = workflow_default_is_sh(lines)
     for i, line in enumerate(lines):
         # `sh -c "..."` / `sh -c '...'` on one line, in any YAML.
         for match in re.finditer(r"\bsh\s+-c\s+(\"(?:[^\"\\]|\\.)*\"|'[^']*')", line):
@@ -279,35 +309,53 @@ def report(snippet: Snippet, offset: int, message: str) -> str:
     return f"{snippet.path}:{line}: {message} [{snippet.context}]"
 
 
-def changed_files(repo: Path, base: str, head: str) -> list[tuple[str, str]]:
-    names = subprocess.run(
-        ["git", "-C", str(repo), "diff", "--name-only", "--diff-filter=ACMR", base, head],
-        capture_output=True,
-        text=True,
-    )
+def changed_files(repo: Path, base: str, head: str) -> tuple[list[tuple[str, str]], dict[str, set[int]]]:
+    """Return `(path, content at head)` for files changed since the merge base, and added lines.
+
+    Diffing from the merge base (three-dot semantics) keeps files changed only on the base branch
+    out of the result. Added line numbers let findings be limited to lines this change touched,
+    so editing one line of a legacy script does not report its old bashisms.
+    """
+
+    def run(*args: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+
+    merge_base = run("merge-base", base, head)
+    start = merge_base.stdout.decode().strip() if merge_base.returncode == 0 else base
+    names = run("diff", "-z", "--name-only", "--diff-filter=ACMR", start, head)
     if names.returncode != 0:
-        raise RuntimeError(names.stderr.strip() or "git diff failed")
+        raise RuntimeError(names.stderr.decode(errors="replace").strip() or "git diff failed")
     files = []
-    for name in names.stdout.splitlines():
-        shown = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{name}"], capture_output=True)
-        if shown.returncode == 0 and b"\0" not in shown.stdout[:8000]:
-            files.append((name, shown.stdout.decode("utf-8", errors="replace")))
-    return files
+    added: dict[str, set[int]] = {}
+    for name in filter(None, names.stdout.decode("utf-8", errors="replace").split("\0")):
+        shown = run("show", f"{head}:{name}")
+        if shown.returncode != 0 or b"\0" in shown.stdout[:8000]:
+            continue
+        files.append((name, shown.stdout.decode("utf-8", errors="replace")))
+        hunks = run("diff", "-U0", start, head, "--", name).stdout.decode("utf-8", errors="replace")
+        lines: set[int] = set()
+        for match in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", hunks, re.M):
+            first, count = int(match.group(1)), int(match.group(2) or "1")
+            lines.update(range(first, first + count))
+        added[name] = lines
+    return files, added
 
 
-def main() -> int:
+def run() -> int:
     parser = argparse.ArgumentParser(description="Flag bashisms in shell code that runs under POSIX sh.")
     parser.add_argument("--range", nargs=2, metavar=("BASE", "HEAD"), help="check files changed between two commits")
     parser.add_argument("--repo", default=".", help="repository for --range (default: current directory)")
     parser.add_argument("--engine", choices=["auto", "shellcheck", "checkbashisms", "builtin"], default="auto")
+    parser.add_argument("--all-lines", action="store_true", help="with --range, report findings on unchanged lines too")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     if bool(args.range) == bool(args.files):
         parser.error("pass either --range BASE HEAD or one or more files")
 
     try:
+        added_lines: dict[str, set[int]] | None = None
         if args.range:
-            sources = changed_files(Path(args.repo), *args.range)
+            sources, added_lines = changed_files(Path(args.repo), *args.range)
         else:
             sources = []
             for name in args.files:
@@ -351,9 +399,24 @@ def main() -> int:
             file.write_text(snippet.code + "\n", encoding="utf-8")
             findings.extend(run_shellcheck(snippet, file) if engine == "shellcheck" else run_checkbashisms(snippet, file))
 
+    if added_lines is not None and not args.all_lines:
+        findings = [
+            finding
+            for finding in findings
+            if int(finding.split(":", 2)[1]) in added_lines.get(finding.split(":", 2)[0], set())
+        ]
     for finding in findings:
         print(finding)
     return 1 if findings else 0
+
+
+def main() -> int:
+    """Exit 2 on unexpected errors, so a crash is never reported as bashism findings (exit 1)."""
+    try:
+        return run()
+    except Exception as error:  # noqa: BLE001 - every unexpected failure becomes exit 2
+        print(f"check-sh-portability: unexpected error: {type(error).__name__}: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

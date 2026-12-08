@@ -11,7 +11,7 @@ skill, Review Watch, and the commit-review hook run
 | --- | --- |
 | Any file with a shebang | `#!/bin/sh`, `#!/usr/bin/env sh`, dash, ash, or `busybox sh` |
 | `buildspec*.yml` (CodeBuild) | Always, unless `env.shell: bash` |
-| Dockerfile `RUN` (shell form) | Until a `SHELL ["/bin/bash", ...]` instruction; exec form `RUN [...]` is skipped |
+| Dockerfile `RUN` (shell form) | Until a `SHELL ["/bin/bash", ...]` instruction, reset by each `FROM`; exec form `RUN ["..."]` is skipped |
 | `.github/workflows/*.yml` `run:` | The step has `shell: sh`, or `defaults.run.shell: sh` (the default is bash) |
 | Any YAML | Inline `sh -c "..."` or `sh -c '...'` strings (Compose `command:`, Kubernetes args) |
 
@@ -28,7 +28,10 @@ checked as `sh`.
    mention in the review that the check was degraded.
 
 Findings print as `path:line: message [context]` with the line in the original file, not in the
-extracted snippet.
+extracted snippet. With `--range`, files are diffed from the merge base (files changed only on the
+base are ignored) and only findings on lines the change added are reported; pass `--all-lines` to
+report the whole file. Findings from the built-in engine are advisory (MEDIUM), because the patterns
+are approximate.
 
 ## Usage
 

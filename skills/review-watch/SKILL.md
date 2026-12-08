@@ -76,7 +76,7 @@ an explicit command, run that exact project-owned command:
 
 If the repo is not available locally (a PR on someone else's repo you have not cloned), skip the linters and note it — Tier 2 still covers logic from the diff.
 
-**a2) POSIX sh portability.** When the diff touches `.sh` files, `buildspec*.yml`, Dockerfiles, or YAML with shell blocks, run `python3 "{SKILL_DIR}/../review/scripts/check-sh-portability.py" --range {baseRefOid} {headRefOid}` in the local checkout. Exit `1` findings are blockers (bashisms in code that runs under `sh`). A "degraded" warning means shellcheck is missing; keep the findings and mention it.
+**a2) POSIX sh portability.** When the diff touches `.sh` files, `buildspec*.yml`, Dockerfiles, or YAML with shell blocks, run `python3 "{SKILL_DIR}/../review/scripts/check-sh-portability.py" --range {baseRefOid} {headRefOid}` in the local checkout. Exit `1` findings (on lines the PR adds) are blockers: bashisms in code that runs under `sh`. When the run printed the "degraded" warning (no shellcheck or checkbashisms), the findings are advisory MEDIUM notes, not blockers. Exit `2` means the check could not run; note it and continue.
 
 **b) Known-issues ruleset.** Resolve `reviewWatch.knownIssues` as follows: an absolute path is used
 as-is; for a relative path, prefer a matching project-root file, otherwise resolve it under
