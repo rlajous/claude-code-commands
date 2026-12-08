@@ -125,17 +125,8 @@ Commits:
 
 ### Check Migration Numbers (If Configured)
 
-When `migrations.glob` is set, compare new migrations with `${TARGET_BRANCH}` and every open PR:
-
-```bash
-git fetch origin "${TARGET_BRANCH}"
-python3 "{SKILL_DIR}/scripts/check-migration-numbers.py" --base "origin/${TARGET_BRANCH}"
-```
-
-Exit `0`: continue. Exit `1`: collision with the base or an open PR; show the clashes and the
-suggested next free number, renumber with the user's confirmation, and commit before pushing.
-Exit `2`: bad config, a pattern matching no new migration, or a missing base ref; report it, never
-treat it as a pass. Without `gh`, only the base is checked and the output says so; tell the user. Mention any renumbering in the PR description.
+When `migrations.glob` is set, run the check in `{SKILL_DIR}/references/migration-numbers.md`
+before pushing: exit `1` is a collision to renumber with the user's confirmation, exit `2` is never a pass.
 
 ## Step 4: Gather PR Information
 

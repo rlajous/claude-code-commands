@@ -33,6 +33,7 @@ for resource in \
   skills/review-watch/scripts/notify.sh \
   skills/review-watch/scripts/review-watch-tools.sh \
   skills/review-watch/references/known-issues.md \
+  skills/finish/references/migration-numbers.md \
   skills/notifications/scripts/activity-watch.sh \
   skills/notifications/scripts/activity-events.py \
   skills/notifications/scripts/agent-complete.py \
