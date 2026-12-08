@@ -356,6 +356,7 @@ if bash scripts/test-skill-resource-paths.sh >/dev/null; then ok "skill-local re
 if bash scripts/test-generate-codex-agents.sh >/dev/null; then ok "Codex agent generator safety"; else err "Codex agent generator safety"; fi
 if bash scripts/test-sync-agent-skills.sh >/dev/null; then ok "user-wide skill sync"; else err "user-wide skill sync"; fi
 if python3 scripts/test-codex-plugin-validator.py >/dev/null; then ok "Codex manifest negative fixtures"; else err "Codex manifest negative fixtures"; fi
+if python3 scripts/test-claude-usage.py >/dev/null; then ok "Claude usage controls"; else err "Claude usage controls"; fi
 
 if node scripts/status-report.mjs | grep -q '<!doctype html>'; then
   ok "status report smoke test"

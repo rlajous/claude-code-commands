@@ -33,3 +33,43 @@ node scripts/generate-codex-agents.mjs --check
 ```
 
 Generated definitions intentionally omit model and reasoning settings so they inherit the parent Codex session.
+
+## Claude Code model and context policy
+
+All eight canonical Claude agents explicitly use `model: sonnet`. Claude workflows run required
+specialists in batches of at most two, keeping one lead responsible for decisions and synthesis.
+Workers receive bounded task briefs and return findings, verification, and blockers rather than
+full logs. They do not spawn workers. Small edits stay in the lead session.
+
+For a local Opus lead with Sonnet delegation, merge these keys into user settings, preserving
+other keys and existing environment values:
+
+```json
+{
+  "model": "opus",
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
+    "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"
+  },
+  "autoCompactWindow": 200000
+}
+```
+
+The force setting requires Claude Code 2.1.257 or later. It covers built-in and named subagents;
+conversation forks and subagent skills with `model: inherit` are exceptions, so do not use them
+for this policy. The two-worker instruction can also be backed by the native spawn limit;
+see [Claude usage controls](CLAUDE_USAGE.md) for settings, exceptions, and local scripts. Explicit
+launch flags and higher-priority settings may override the lead model or compaction default.
+Inspect `/tasks` and actual session logs to verify effective models. See the official
+[subagent model documentation](https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model).
+
+Use background completion notifications for long commands and the review-process PR waiter for
+review/CI status. Keep verbose logs on disk. Near 180k context tokens save a handoff and compact;
+start fresh between unrelated tasks. The auto-compact window is a backstop, not a strict ceiling.
+
+Start new sessions after changing settings; leave existing work running. To undo, restore only
+the changed model, environment, and auto-compact keys and instructions from your backup, avoiding
+unrelated settings updated since rollout. Compare requests, model mix, cache writes, context
+sizes, and task outcomes on similar completed work before claiming savings. Deduplicate log
+messages by message ID, retaining final usage. Codex definitions still omit model settings and
+are unaffected by this Claude frontmatter change.

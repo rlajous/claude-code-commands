@@ -90,7 +90,7 @@ Collect all Tier-1 findings with file, line, and the rule that fired. Anything a
 
 ## Step 5: Tier 2 — Full Review Fan-out (only when Tier 1 is clean)
 
-Run the standard review: delegate, through the active host's subagent mechanism, to the specialized reviewers used by the `review` skill (`pr-reviewer` always; `silent-failure-hunter`, `type-design-analyzer`, `pr-test-analyzer`, `comment-analyzer` by changed-file type), in parallel. Hand each the PR number/repo, `baseRefOid` as `BASE_SHA`, `headRefOid` as `HEAD_SHA`, the changed-file list, and the diff.
+Run the standard review: delegate, through the active host's subagent mechanism, to the specialized reviewers used by the `review` skill (`pr-reviewer` always; `silent-failure-hunter`, `type-design-analyzer`, `pr-test-analyzer`, `comment-analyzer` by changed-file type), in parallel (Claude Code: Sonnet workers, at most two at a time; run every applicable specialist in batches). Hand each the PR number/repo, `baseRefOid` as `BASE_SHA`, `headRefOid` as `HEAD_SHA`, the changed-file list, and the diff.
 
 Aggregate and de-duplicate their findings. Keep only findings with **confidence ≥ 80** and drop the false-positive classes (pre-existing, linter-catchable, intentionally-silenced, formatter-style, speculative) — the same bar as the `review` skill. Assign each survivor a severity (BLOCKING / HIGH / MEDIUM / LOW).
 
