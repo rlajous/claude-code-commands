@@ -151,6 +151,7 @@ The tables show Claude syntax. Replace the leading `/` with `$` in Codex.
 
 | Command | Description | Arguments |
 |---------|-------------|-----------|
+| `/ai-corrections` | Append a row (date, who, what went wrong, prevention) to the AI corrections log, never overwriting | `[what went wrong]` |
 | `/standup` | Generate an async standup (Did / Next / Blockers) from recent activity | `[--since <when>] [--author <user>] [--org <org>]` |
 | `/close-customer-loop` | Verify a customer/partner-reported fix is live in prod and the reporter has been told, before closing the ticket | - |
 
@@ -371,6 +372,7 @@ skills/                 # Shared host-neutral skills
 ├── notifications/SKILL.md
 ├── change-brief/SKILL.md
 ├── evidence-grid/SKILL.md
+├── ai-corrections/SKILL.md
 └── status/SKILL.md
 
 agents/                 # Canonical agent instructions
