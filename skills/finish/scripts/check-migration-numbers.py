@@ -45,13 +45,14 @@ def read_config(root: Path) -> dict[str, object]:
         if not path.is_file():
             continue
         values: dict[str, object] = {}
-        in_section = False
+        in_section = found_section = False
         list_key = ""
         for raw in path.read_text(encoding="utf-8").splitlines():
             if not raw.strip() or raw.lstrip().startswith("#"):
                 continue
             if not raw.startswith((" ", "\t")):
                 in_section = raw.split("#", 1)[0].strip() == "migrations:"
+                found_section = found_section or in_section
                 list_key = ""
                 continue
             if not in_section:
@@ -71,6 +72,10 @@ def read_config(root: Path) -> dict[str, object]:
                 values[key.strip()] = [unquote(item.strip()) for item in value[1:-1].split(",") if item.strip()]
             else:
                 values[key.strip()] = unquote(value)
+        if not found_section:
+            continue  # look in the legacy file before concluding the check is off
+        if "glob" not in values:
+            print(f"warning: {path} has a migrations: section without glob:; the check is off", file=sys.stderr)
         return values
     return {}
 
@@ -177,6 +182,7 @@ def run() -> int:
     parser.add_argument("--pattern", help="regex on the file name; group 1 is the number")
     parser.add_argument("--staged", action="store_true", help="check staged additions instead of BASE...HEAD")
     parser.add_argument("--no-prs", action="store_true", help="skip open pull requests")
+    parser.add_argument("--require-prs", action="store_true", help="exit 2 when open pull requests cannot be checked")
     parser.add_argument("--repo", default=".", help="repository path (default: current directory)")
     args = parser.parse_args()
 
@@ -226,6 +232,9 @@ def run() -> int:
     added = [path for path in added if path not in unnumbered]
     for path in unnumbered:
         print(f"warning: {path} matches the migration glob but not numberPattern; skipped")
+    if unnumbered and not added:
+        print("check-migration-numbers: no new migration matched numberPattern; fix the pattern", file=sys.stderr)
+        return 2
     if not added:
         print("check-migration-numbers: no new numbered migrations")
         return 0
@@ -249,8 +258,14 @@ def run() -> int:
         others, warnings = open_pr_migrations(root, branch, head_sha, globs, base_paths, set(added))
         for warning in warnings:
             print(f"warning: {warning}", file=sys.stderr)
+        prs_checked = not any("were not checked" in warning for warning in warnings)
+        if not prs_checked and args.require_prs:
+            print("check-migration-numbers: open PRs could not be checked (--require-prs)", file=sys.stderr)
+            return 2
         for pr_number, head, path in others:
             claim(path, f"PR #{pr_number} ({head})")
+    else:
+        prs_checked = False
 
     mine: dict[tuple[str, int], list[str]] = {}
     for path in added:
@@ -273,6 +288,8 @@ def run() -> int:
         for clash in clashes:
             print(f"  - {clash}")
         print(f"  next free number: {free}")
+    if not prs_checked:
+        print("note: open PRs were NOT checked; only the base branch was compared")
     if collisions:
         print(f"\n{collisions} migration number collision(s). Renumber before merging.")
         return 1

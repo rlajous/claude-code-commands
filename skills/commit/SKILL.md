@@ -198,6 +198,7 @@ When `.git-workflow/config.yaml` sets `migrations.glob` and the staged files add
 migration, check that its number is free on the base branch and in other open PRs:
 
 ```bash
+git fetch origin "{target_branch}"
 python3 "{SKILL_DIR}/../finish/scripts/check-migration-numbers.py" --staged --base "origin/{target_branch}"
 ```
 
@@ -205,8 +206,10 @@ python3 "{SKILL_DIR}/../finish/scripts/check-migration-numbers.py" --staged --ba
 repositories without a development branch).
 
 Exit `1` means a collision: show the clashing files and the suggested next free number, and ask
-whether to renumber before committing. A missing `gh` only skips the open-PR part with a warning.
-With no `migrations.glob` the script prints "nothing to check" and exits `0`.
+whether to renumber before committing. Exit `2` means bad config, a pattern that matches no new
+migration, or a Git error: report it and never treat it as a pass. A missing `gh` only skips the
+open-PR part, and the output then says "open PRs were NOT checked"; tell the user. With no
+`migrations.glob` the script prints "nothing to check" and exits `0`.
 
 ## Step 6: Commit Changes
 

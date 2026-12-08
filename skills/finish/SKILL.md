@@ -134,8 +134,8 @@ python3 "{SKILL_DIR}/scripts/check-migration-numbers.py" --base "origin/${TARGET
 
 Exit `0`: continue. Exit `1`: collision with the base or an open PR; show the clashes and the
 suggested next free number, renumber with the user's confirmation, and commit before pushing.
-Exit `2`: bad config or missing base ref; report it, never treat it as a pass. Without `gh`, only
-the base is checked (with a warning). Mention any renumbering in the PR description.
+Exit `2`: bad config, a pattern matching no new migration, or a missing base ref; report it, never
+treat it as a pass. Without `gh`, only the base is checked and the output says so; tell the user. Mention any renumbering in the PR description.
 
 ## Step 4: Gather PR Information
 

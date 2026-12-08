@@ -86,6 +86,9 @@ printf '%s' "$OUTPUT" | grep -q "next free number: 0005" || fail "suggestion ign
 GH_FAIL=1 run_check
 [ "$STATUS" -eq 0 ] || fail "gh failure changed the result: $STATUS $OUTPUT"
 printf '%s' "$OUTPUT" | grep -q "warning: gh pr list failed" || fail "gh failure not warned: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "open PRs were NOT checked" || fail "base-only verdict not stated: $OUTPUT"
+GH_FAIL=1 run_check --require-prs
+[ "$STATUS" -eq 2 ] || fail "--require-prs did not fail without gh: $STATUS"
 unset GH_FIXTURE
 
 # Staged mode checks only staged additions; list-style glob from config.
@@ -103,6 +106,15 @@ run_check --staged --no-prs
 printf '%s' "$OUTPUT" | grep -q "COLLISION: db/migrations/0001_again.sql" || fail "staged collision not reported: $OUTPUT"
 git -C "$REPO" reset -q db/migrations/0001_again.sql
 rm -f "$REPO/db/migrations/0001_again.sql"
+
+# A canonical config without the section falls through to the legacy file.
+mv "$REPO/.git-workflow/config.yaml" "$TEST_DIR/config.saved"
+printf 'other: true\n' > "$REPO/.git-workflow/config.yaml"
+mkdir -p "$REPO/.claude" && cp "$TEST_DIR/config.saved" "$REPO/.claude/config.yaml"
+GH_FIXTURE='[]' run_check
+printf '%s' "$OUTPUT" | grep -q "ok: db/migrations/0003_orders.sql" || fail "legacy config not used: $OUTPUT"
+rm "$REPO/.claude/config.yaml"
+mv "$TEST_DIR/config.saved" "$REPO/.git-workflow/config.yaml"
 
 # Stacked PR carrying this branch's own migration file is not a collision; detached HEAD still
 # excludes this branch's PR by head SHA.
@@ -135,7 +147,7 @@ run_check --no-prs
 printf '%s' "$OUTPUT" | grep -q "ok: apps/orders/migrations/0001_initial.py" || fail "per-app counters collided: $OUTPUT"
 printf '%s' "$OUTPUT" | grep -q "COLLISION: prisma/migrations/20240101000000_dupe/migration.sql" || fail "prisma collision missing: $OUTPUT"
 run_check --no-prs --pattern '^(v[a-z]+)_'
-[ "$STATUS" -eq 0 ] || fail "pattern without digits crashed or collided: $STATUS $OUTPUT"
+[ "$STATUS" -eq 2 ] || fail "pattern matching no new migration was not exit 2: $STATUS $OUTPUT"
 run_check --no-prs --pattern '^\d+_'
 [ "$STATUS" -eq 1 ] || fail "pattern without a group did not work: $STATUS $OUTPUT"
 
