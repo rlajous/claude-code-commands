@@ -206,6 +206,28 @@ if printf '%s' "$PORTABILITY_SECTION" | grep -q 'bash-ok.sh'; then
   fail "bash script was checked as sh"
 fi
 
+# A checker that fails is reported as "could not run", never as findings, and a clean commit
+# adds no portability section.
+STUB_PY="$TEST_DIR/stub-python"
+cat > "$STUB_PY" <<STUB
+#!/bin/sh
+case "\$1" in
+  *check-sh-portability.py) echo "simulated checker crash" >&2; exit 2 ;;
+esac
+exec "$(command -v python3)" "\$@"
+STUB
+chmod +x "$STUB_PY"
+printf '#!/bin/sh\nif [[ -z "$1" ]]; then echo no; fi\n' > "$PORTABILITY_DIR/run2.sh"
+git -C "$PORTABILITY_DIR" add run2.sh && git -C "$PORTABILITY_DIR" commit -qm "second script"
+CRASH_PAYLOAD="$(GIT_WORKFLOW_PYTHON="$STUB_PY" invoke "$PORTABILITY_DIR" "git commit -m second" claude)"
+printf '%s' "$CRASH_PAYLOAD" | grep -q 'POSIX sh portability check could not run: simulated checker crash' \
+  || fail "checker failure was not surfaced"
+printf '%s' "$CRASH_PAYLOAD" | grep -q '^----- POSIX sh portability' && fail "checker failure shown as findings"
+printf 'notes\n' > "$PORTABILITY_DIR/README.md"
+git -C "$PORTABILITY_DIR" add README.md && git -C "$PORTABILITY_DIR" commit -qm "docs"
+CLEAN_PAYLOAD="$(invoke "$PORTABILITY_DIR" "git commit -m docs" claude)"
+printf '%s' "$CLEAN_PAYLOAD" | grep -q 'POSIX sh portability' && fail "clean commit added a portability section"
+
 python3 - "$ROOT_DIR" <<'PY' || fail "host hook descriptors are inconsistent"
 import json
 import pathlib

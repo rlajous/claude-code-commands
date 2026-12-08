@@ -223,4 +223,61 @@ set -e
 printf '%s' "$OUTPUT" | grep -q '^legacy.sh:2: ' || fail "--all-lines did not report the legacy line: $OUTPUT"
 printf '%s' "$OUTPUT" | grep -q 'main-only.sh' && fail "file changed only on the base was attributed to the PR"
 
+# shellcheck output parsing with canned output (runs even where shellcheck is not installed):
+# only portability codes become findings, SC1xxx becomes a warning, and line numbers drop the
+# shebang the checker adds to snippets.
+FAKE_SC="$TEST_DIR/fake-sc"
+mkdir -p "$FAKE_SC"
+cat > "$FAKE_SC/shellcheck" <<'SC'
+#!/bin/sh
+for f; do :; done
+echo "$f:3:1: warning: In POSIX sh, [[ ]] is undefined. [SC3010]"
+echo "$f:2:1: warning: foo appears unused. [SC2034]"
+echo "$f:4:1: error: Couldn't parse this. [SC1073]"
+exit 1
+SC
+chmod +x "$FAKE_SC/shellcheck"
+printf 'version: 0.2\nphases:\n  build:\n    commands:\n      - echo one\n      - echo two\n      - echo three\n' > "$FX/buildspec-canned.yml"
+set +e
+OUTPUT="$(cd "$FX" && PATH="$FAKE_SC:$PATH" python3 "$CHECK" --engine shellcheck buildspec-canned.yml 2>"$TEST_DIR/sc.err")"
+STATUS=$?
+set -e
+[ "$STATUS" -eq 1 ] || fail "canned shellcheck output exited $STATUS: $OUTPUT"
+# Each buildspec command is its own snippet, so the canned SC3010 maps to each command's line.
+printf '%s' "$OUTPUT" | grep -q 'SC2034' && fail "non-portability code SC2034 was reported: $OUTPUT"
+[ "$(printf '%s\n' "$OUTPUT" | sed -n 's/^buildspec-canned.yml:\([0-9]*\): SC3010.*/\1/p' | tr '\n' ' ')" = "5 6 7 " ] \
+  || fail "findings not mapped to each command's line: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q 'SC1073' && fail "parse error reported as a finding: $OUTPUT"
+grep -q 'could not fully check buildspec-canned.yml:[0-9]*: SC1073' "$TEST_DIR/sc.err" || fail "parse error not warned: $(cat "$TEST_DIR/sc.err")"
+
+# checkbashisms engine: output parsing and failure exit codes.
+FAKE_CB="$TEST_DIR/fake-cb"
+mkdir -p "$FAKE_CB"
+printf '#!/bin/sh\nfor f; do :; done\necho "possible bashism in $f line 2 (alternative test command ([[ foo ]] should be [ foo ])):" >&2\necho "  [[ x ]]" >&2\nexit 1\n' > "$FAKE_CB/checkbashisms"
+chmod +x "$FAKE_CB/checkbashisms"
+set +e
+OUTPUT="$(cd "$FX" && PATH="$FAKE_CB:$PATH" python3 "$CHECK" --engine checkbashisms posix.sh 2>&1)"
+STATUS=$?
+set -e
+[ "$STATUS" -eq 1 ] || fail "checkbashisms finding exited $STATUS: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q '^posix.sh:2: checkbashisms: alternative test command' || fail "checkbashisms output not parsed: $OUTPUT"
+printf '#!/bin/sh\necho "cannot open" >&2\nexit 2\n' > "$FAKE_CB/checkbashisms"
+set +e
+OUTPUT="$(cd "$FX" && PATH="$FAKE_CB:$PATH" python3 "$CHECK" --engine checkbashisms posix.sh 2>&1)"
+STATUS=$?
+set -e
+[ "$STATUS" -eq 2 ] || fail "failing checkbashisms exited $STATUS instead of 2"
+
+# Range mode ignores a renamed clean script and deleted files.
+git -C "$REPO2" checkout -q feature
+git -C "$REPO2" mv legacy.sh renamed-legacy.sh
+printf '#!/bin/sh\necho clean\n' > "$REPO2/clean.sh"
+git -C "$REPO2" add clean.sh && git -C "$REPO2" commit -qm "rename and add clean"
+set +e
+OUTPUT="$(python3 "$CHECK" --engine builtin --repo "$REPO2" --range main feature 2>&1)"
+STATUS=$?
+set -e
+[ "$STATUS" -eq 0 ] || fail "rename of an unchanged legacy script was reported: $OUTPUT"
+
+
 printf 'ok: sh portability check finds bashisms only where sh runs\n'

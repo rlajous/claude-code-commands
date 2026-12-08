@@ -333,19 +333,31 @@ def changed_files(repo: Path, base: str, head: str) -> tuple[list[tuple[str, str
 
     merge_base = run("merge-base", base, head)
     start = merge_base.stdout.decode().strip() if merge_base.returncode == 0 else base
-    names = run("diff", "-z", "--name-only", "--diff-filter=ACMR", start, head)
+    # --name-status -M pairs a rename with its old path, so only lines changed by the rename count.
+    names = run("diff", "-z", "-M", "--name-status", "--diff-filter=ACMR", start, head)
     if names.returncode != 0:
         raise RuntimeError(names.stderr.decode(errors="replace").strip() or "git diff failed")
+    entries = names.stdout.decode("utf-8", errors="replace").split("\0")
+    pairs: list[tuple[str, str]] = []
+    index = 0
+    while index < len(entries) and entries[index]:
+        status = entries[index]
+        if status.startswith(("R", "C")):
+            pairs.append((entries[index + 1], entries[index + 2]))
+            index += 3
+        else:
+            pairs.append((entries[index + 1], entries[index + 1]))
+            index += 2
     files = []
     added: dict[str, set[int]] = {}
-    for name in filter(None, names.stdout.decode("utf-8", errors="replace").split("\0")):
+    for old_name, name in pairs:
         shown = run("show", f"{head}:{name}")
         if shown.returncode != 0:
             raise RuntimeError(f"git show {head}:{name} failed: {shown.stderr.decode(errors='replace').strip()}")
         if b"\0" in shown.stdout[:8000]:
             continue  # binary file
         files.append((name, shown.stdout.decode("utf-8", errors="replace")))
-        diff = run("diff", "-U0", start, head, "--", name)
+        diff = run("diff", "-U0", "-M", start, head, "--", old_name, name)
         if diff.returncode != 0:
             raise RuntimeError(f"git diff for {name} failed: {diff.stderr.decode(errors='replace').strip()}")
         hunks = diff.stdout.decode("utf-8", errors="replace")
