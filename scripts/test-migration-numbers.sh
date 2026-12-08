@@ -116,6 +116,55 @@ printf '%s' "$OUTPUT" | grep -q "ok: db/migrations/0003_orders.sql" || fail "leg
 rm "$REPO/.claude/config.yaml"
 mv "$TEST_DIR/config.saved" "$REPO/.git-workflow/config.yaml"
 
+# gh missing or returning garbage: base-only check, clearly stated, no crash.
+NO_GH_BIN="$TEST_DIR/no-gh-bin"
+mkdir -p "$NO_GH_BIN"
+for tool in python3 git; do ln -sf "$(command -v "$tool")" "$NO_GH_BIN/$tool"; done
+set +e
+OUTPUT="$(cd "$REPO" && PATH="$NO_GH_BIN:/usr/bin:/bin" bash "$CHECK" --base main 2>&1)"
+STATUS=$?
+set -e
+if command -v gh >/dev/null 2>&1 && PATH="$NO_GH_BIN:/usr/bin:/bin" command -v gh >/dev/null 2>&1; then
+  printf 'note: gh is installed in /usr/bin; skipping the gh-missing case\n'
+else
+  [ "$STATUS" -eq 0 ] || fail "missing gh changed the result: $STATUS $OUTPUT"
+  printf '%s' "$OUTPUT" | grep -q "gh is not installed" || fail "missing gh not warned: $OUTPUT"
+fi
+GH_FIXTURE='garbage' run_check
+[ "$STATUS" -eq 0 ] || fail "invalid gh JSON changed the result: $STATUS $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "invalid JSON" || fail "invalid gh JSON not warned: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "open PRs were NOT checked" || fail "invalid gh JSON verdict not stated"
+
+# Base auto-detection: no --base uses main; a repo without main/master exits 2.
+set +e
+OUTPUT="$(cd "$REPO" && GH_FIXTURE='[]' bash "$CHECK" 2>&1)"
+STATUS=$?
+set -e
+[ "$STATUS" -eq 0 ] || fail "auto-detected base failed: $STATUS $OUTPUT"
+LONE="$TEST_DIR/lone"
+git init -q -b trunk "$LONE"
+git -C "$LONE" config user.name t && git -C "$LONE" config user.email t@example.invalid
+mkdir -p "$LONE/.git-workflow" && cp "$REPO/.git-workflow/config.yaml" "$LONE/.git-workflow/"
+git -C "$LONE" commit -q --allow-empty -m init
+set +e
+(cd "$LONE" && bash "$CHECK" --no-prs >/dev/null 2>&1)
+STATUS=$?
+set -e
+[ "$STATUS" -eq 2 ] || fail "missing base branch exited $STATUS"
+
+# Same number twice on this branch, padding equality, and distinct suggestions.
+git -C "$REPO" checkout -q -b dupes main
+touch "$REPO/db/migrations/0010_a.sql" "$REPO/db/migrations/0010_b.sql" "$REPO/db/migrations/2_padded.sql"
+git -C "$REPO" add db/migrations && git -C "$REPO" commit -qm dupes
+run_check --no-prs
+[ "$STATUS" -eq 1 ] || fail "duplicates on one branch passed: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "this branch: db/migrations/0010_b.sql" || fail "same-branch duplicate not named: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "COLLISION: db/migrations/2_padded.sql" || fail "2 and 0002 not treated as equal: $OUTPUT"
+SUGGESTIONS="$(printf '%s\n' "$OUTPUT" | sed -n 's/.*next free number: //p' | sort | uniq -d)"
+[ -z "$SUGGESTIONS" ] || fail "the same next free number was suggested twice: $SUGGESTIONS"
+printf '%s' "$OUTPUT" | grep -q "next free number: 0011" || fail "suggestion does not keep the padding: $OUTPUT"
+git -C "$REPO" checkout -q feature
+
 # Stacked PR carrying this branch's own migration file is not a collision; detached HEAD still
 # excludes this branch's PR by head SHA.
 HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
