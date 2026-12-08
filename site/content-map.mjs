@@ -49,6 +49,14 @@ export const contentMap = [
     order: 3,
   },
   {
+    source: 'docs/STACKED_PRS.md',
+    slug: 'git-workflow/stacked-prs',
+    title: 'Stacked PRs and squash merges',
+    description: 'Why to avoid stacked pull requests, and how merge-chain.sh squash-merges a stack safely when one is unavoidable.',
+    section: 'Operational workflows',
+    order: 4,
+  },
+  {
     source: 'COMMANDS.md',
     slug: 'git-workflow/reference/commands',
     title: 'Command reference',
