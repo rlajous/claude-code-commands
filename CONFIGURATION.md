@@ -251,6 +251,19 @@ not a collision. Exit codes: `0` no collision or nothing to check, `1` collision
 Git, or unexpected error. Without `gh`, the open-PR part is skipped with a warning; GitHub's limits
 (200 open PRs, 100 files per PR) are reported when reached.
 
+### AI Corrections
+
+`/ai-corrections` appends one row (date, who, what went wrong, prevention) to a Markdown log. The
+file is opened in append mode under a lock and never rewritten.
+
+```yaml
+aiCorrections:
+  file: ~/.local/share/ceibo-ceo/ai-corrections.md   # default
+```
+
+Precedence: the script's `--file`, then `$AI_CORRECTIONS_FILE`, then `aiCorrections.file`, then
+the default.
+
 ### Issue Tracker
 
 Issue tracker integration uses **MCP servers** for authentication. Configure them in the active host: Claude settings for Claude Code, or Codex MCP configuration for Codex. Authentication does not belong in this shared YAML file.

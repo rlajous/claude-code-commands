@@ -40,6 +40,7 @@ skills/                    # Skills (each an invocable slash command via SKILL.m
 ├── rfc/SKILL.md           # Create an auto-numbered RFC document
 ├── review-request/SKILL.md # Draft a paste-ready PR review request
 ├── standup/SKILL.md       # Async standup from recent activity
+├── ai-corrections/SKILL.md # Append-only log of AI agent corrections
 ├── update/SKILL.md        # Update skills/agents from source
 ├── clean-gone/SKILL.md    # Delete local branches gone on the remote
 ├── status/SKILL.md        # Show workflow position and next step
@@ -138,6 +139,7 @@ Users can install via:
 | `/rfc`           | Create an auto-numbered RFC document           |
 | `/review-request`| Draft a paste-ready PR review request          |
 | `/standup`       | Async standup (Did / Next / Blockers)          |
+| `/ai-corrections`| Append a correction row to the AI corrections log (never overwrites) |
 | `/close-customer-loop` | Verify a customer/partner fix is live in prod and the reporter was told, before closing a ticket |
 | `/update`        | Update skills/agents from source repo          |
 | `/clean-gone`    | Delete local branches gone on the remote and their worktrees |

@@ -64,7 +64,7 @@ node "$SYNC" --source "$SOURCE_DIR" --target "$LEGACY_TARGET" --host codex --pru
 CLAUDE_TARGET="$TEST_ROOT/claude"
 mkdir -p "$CLAUDE_TARGET"
 node "$SYNC" --source "$SOURCE_DIR" --target "$CLAUDE_TARGET" --host claude >/dev/null
-[ "$(find "$CLAUDE_TARGET/.claude/skills" -name SKILL.md | wc -l | tr -d ' ')" = "23" ] || fail "Claude install did not create 23 skills"
+[ "$(find "$CLAUDE_TARGET/.claude/skills" -name SKILL.md | wc -l | tr -d ' ')" = "24" ] || fail "Claude install did not create 24 skills"
 [ "$(find "$CLAUDE_TARGET/.claude/agents" -name '*.md' | wc -l | tr -d ' ')" = "8" ] || fail "Claude install did not create eight agents"
 [ -f "$CLAUDE_TARGET/.claude/references/runtime-compatibility.md" ] || fail "Claude install omitted shared compatibility reference"
 

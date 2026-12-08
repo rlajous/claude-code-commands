@@ -18,6 +18,11 @@
   (optionally before/after) become a Markdown table for the PR description, uploaded with
   `gh pr edit --attach`, and a self-contained HTML grid page. `build-grid.py` orders devices and
   locales, lists missing combinations, and fails on gaps with `--strict`.
+- Add the `/ai-corrections` and `$ai-corrections` skill. On "anotá la corrección", "log this AI
+  mistake", and similar requests it appends one row (date, who, what went wrong, prevention) to
+  the AI corrections log (`aiCorrections.file`, `$AI_CORRECTIONS_FILE`, or
+  `~/.local/share/ceibo-ceo/ai-corrections.md`). Writes are append-only under an exclusive lock,
+  with the header written once and table cells escaped.
 - Add `scripts/sync-agent-skills.sh` for a user-wide installation shared by every local agent:
   `~/.agents/skills` becomes the canonical store, this checkout's skills and named agents are
   linked for Claude Code and Codex without a plugin prefix, skills created in `~/.claude/skills` or
