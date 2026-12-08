@@ -27,6 +27,7 @@ for device in iphone-se pixel-7 ipad_11; do
   done
 done
 printf 'not an image\n' > "$GRID/notes.txt"
+mv "$GRID/iphone-se__en.png" "$GRID/iphone-se__en.jpg"
 
 OUTPUT="$(python3 "$BUILD" "$GRID" --devices pixel-7,iphone-se,ipad_11 --locales es,en,pt-BR --title "PR 9 grid" --strict)" \
   || fail "complete grid failed: $OUTPUT"
@@ -38,7 +39,9 @@ grep -qF '| Device | es | en | pt-BR |' "$MD" || fail "locale order not respecte
   || fail "device order not respected"
 grep -qF '![pixel 7, es](./pixel-7__es.png)' "$MD" || fail "cells do not use relative paths for gh --attach"
 grep -qF '![ipad 11, pt-BR](./ipad_11__pt-BR.png)' "$MD" || fail "single underscore inside a device name broke parsing"
-[ "$(grep -o 'data:image/png;base64,' "$HTML" | wc -l | tr -d ' ')" = 9 ] || fail "HTML does not embed all 9 images"
+grep -qF '(./iphone-se__en.jpg)' "$MD" || fail "JPEG cell missing"
+[ "$(grep -o 'data:image/png;base64,' "$HTML" | wc -l | tr -d ' ')" = 8 ] || fail "HTML does not embed all 8 PNGs"
+grep -q 'data:image/jpeg;base64,' "$HTML" || fail "HTML does not embed the JPEG with its MIME type"
 grep -qE 'class="missing"|Missing:' "$HTML" && fail "complete grid reports missing cells"
 python3 "$VALIDATE_HTML" "$HTML" >/dev/null || fail "grid.html is not self-contained"
 
@@ -77,7 +80,11 @@ python3 "$BUILD" "$STATES" --strict >/dev/null || fail "state grid failed"
 BAD="$TEST_DIR/bad"
 mkdir -p "$BAD"
 png "$BAD/screenshot-final.png"
+SPACED="$TEST_DIR/spaced"
+mkdir -p "$SPACED"
+png "$SPACED/iphone se__en.png"
 set +e
+python3 "$BUILD" "$SPACED" >/dev/null 2>&1; [ $? -eq 2 ] || fail "file name with a space not rejected"
 python3 "$BUILD" "$BAD" >/dev/null 2>&1; [ $? -eq 2 ] || fail "badly named file not rejected"
 python3 "$BUILD" "$TEST_DIR/nope" >/dev/null 2>&1; [ $? -eq 2 ] || fail "missing directory not rejected"
 mkdir -p "$TEST_DIR/empty"

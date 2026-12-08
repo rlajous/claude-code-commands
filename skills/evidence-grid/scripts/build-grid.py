@@ -65,7 +65,8 @@ def main() -> int:
         if path.suffix.lower() not in EXTENSIONS or not path.is_file():
             continue
         match = NAME.match(path.stem)
-        if not match:
+        # Spaces would break both the Markdown image link and the `--attach` loop.
+        if not match or " " in path.name:
             bad_names.append(path.name)
             continue
         cells[(match["device"], match["locale"], match["state"] or "")] = path

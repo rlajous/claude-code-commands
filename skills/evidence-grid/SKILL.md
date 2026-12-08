@@ -75,19 +75,24 @@ before uploading. Without `--strict` the cell says `missing` and the grid lists 
 
 ## Step 4: Put it in the PR
 
-1. Paste `grid.md` into the PR description (for example under the `UI` or evidence section). Keep
-   the `./file.png` references.
-2. Run gh **from the image directory**, attaching every image the table references:
+1. `gh pr edit --body-file` **replaces the whole description**, so start from the current one:
+   `gh pr view 123 --json body -q .body > body.md` (in the image directory), insert the contents of
+   `grid.md` where the evidence belongs (for example the `UI` section), and keep the `./file`
+   references.
+2. Run gh **from the image directory**, attaching every image the table references (PNG, JPEG,
+   and WebP are accepted; names must not contain spaces):
 
    ```bash
    cd ~/Desktop/pr-evidence/pr-123-grid
-   gh pr edit 123 --body-file body.md $(for f in *__*.png; do printf -- '--attach ./%s ' "$f"; done)
+   set --
+   for f in *__*.png *__*.jpg *__*.jpeg *__*.webp; do [ -f "$f" ] && set -- "$@" --attach "./$f"; done
+   gh pr edit 123 --body-file body.md "$@"
    ```
 
    gh (2.101 or newer) uploads each file and rewrites `./file.png` to a user-attachments URL. It
    accepts up to 50 files per command: for bigger grids, split the table into one section per
    state or device group and run one `gh pr edit` per section.
-3. Verify: `gh pr view 123 --json body -q .body` has no `./*.png` left and one
+3. Verify: `gh pr view 123 --json body -q .body` has no `./` image references left and one
    `user-attachments/assets/` URL per image.
 4. Share `grid.html` when reviewers want the whole grid on one page: it embeds the images, makes
    no network requests, and can be published as a private artifact or sent as a file. Check it
@@ -100,7 +105,7 @@ which image goes in which cell.
 
 | Scenario | Action |
 | -------- | ------ |
-| File not named `<device>__<locale>[__<state>]` | Script exits `2` listing the files; rename them |
+| File not named `<device>__<locale>[__<state>]`, or with spaces | Script exits `2` listing the files; rename them |
 | Missing combination | Listed in output and in the grid; `--strict` exits `1` |
 | More than 50 images | Split the table and attach per section |
 | gh older than 2.101 | Hand over `grid.html` and placeholders; never commit the images |
