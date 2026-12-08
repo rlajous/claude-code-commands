@@ -1,6 +1,19 @@
 {
-  "description": "Git Workflow — optional background review and desktop notifications",
+  "description": "Git Workflow — safe rm guard, optional background review, and desktop notifications",
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}/hooks/safe-rm.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking rm paths for unguarded variables"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Bash",
