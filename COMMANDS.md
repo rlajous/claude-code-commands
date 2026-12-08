@@ -124,6 +124,7 @@ The tables show Claude syntax. Replace the leading `/` with `$` in Codex.
 | `/review-request` | Draft a paste-ready PR review request | `[pr-number-or-url]` |
 | `/review-watch` | Auto-review PRs that request your review in a loop (linters + fan-out; REQUEST_CHANGES / APPROVE) | `[pr-url-or-number] [--drain] [--comment-only] [--doctor] [--daemon-command]` |
 | `/change-brief` | Generate a sub-10-minute HTML decision brief with contextual evidence | `[pr-url-or-number]` |
+| `/evidence-grid` | Build a device x locale screenshot grid for the PR (Markdown + self-contained HTML) | `[pr] [--devices a,b] [--locales x,y]` |
 
 ### Release Management
 
@@ -369,6 +370,7 @@ skills/                 # Shared host-neutral skills
 ├── review-watch/SKILL.md
 ├── notifications/SKILL.md
 ├── change-brief/SKILL.md
+├── evidence-grid/SKILL.md
 └── status/SKILL.md
 
 agents/                 # Canonical agent instructions

@@ -14,6 +14,10 @@
   rebases its own commits onto `main` (`rebase --onto`), pushes with `--force-with-lease`, changes
   the base, waits until it is mergeable, and merges it. It requires `--merge` to merge, supports
   `--dry-run`, and stops with resume commands on conflicts.
+- Add the `/evidence-grid` and `$evidence-grid` skill: real screenshots of N devices x M locales
+  (optionally before/after) become a Markdown table for the PR description, uploaded with
+  `gh pr edit --attach`, and a self-contained HTML grid page. `build-grid.py` orders devices and
+  locales, lists missing combinations, and fails on gaps with `--strict`.
 - Add `scripts/sync-agent-skills.sh` for a user-wide installation shared by every local agent:
   `~/.agents/skills` becomes the canonical store, this checkout's skills and named agents are
   linked for Claude Code and Codex without a plugin prefix, skills created in `~/.claude/skills` or

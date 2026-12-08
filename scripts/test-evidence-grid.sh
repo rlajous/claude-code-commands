@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Behavior tests for skills/evidence-grid/scripts/build-grid.py.
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+BUILD="$ROOT_DIR/skills/evidence-grid/scripts/build-grid.py"
+VALIDATE_HTML="$ROOT_DIR/skills/change-brief/scripts/validate-self-contained-html.py"
+TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "${TEST_DIR:?}"' EXIT
+
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
+
+# png <path>: a valid 1x1 PNG.
+png() {
+  python3 -c 'import base64,sys; open(sys.argv[1],"wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))' "$1"
+}
+
+GRID="$TEST_DIR/grid"
+mkdir -p "$GRID"
+for device in iphone-se pixel-7 ipad_11; do
+  for locale in en es pt-BR; do
+    png "$GRID/${device}__${locale}.png"
+  done
+done
+printf 'not an image\n' > "$GRID/notes.txt"
+
+OUTPUT="$(python3 "$BUILD" "$GRID" --devices pixel-7,iphone-se,ipad_11 --locales es,en,pt-BR --title "PR 9 grid" --strict)" \
+  || fail "complete grid failed: $OUTPUT"
+MD="$GRID/grid.md"
+HTML="$GRID/grid.html"
+[ -f "$MD" ] && [ -f "$HTML" ] || fail "outputs not written"
+grep -qF '| Device | es | en | pt-BR |' "$MD" || fail "locale order not respected: $(cat "$MD")"
+[ "$(grep -n '^| pixel 7 |' "$MD" | cut -d: -f1)" -lt "$(grep -n '^| iphone se |' "$MD" | cut -d: -f1)" ] \
+  || fail "device order not respected"
+grep -qF '![pixel 7, es](./pixel-7__es.png)' "$MD" || fail "cells do not use relative paths for gh --attach"
+grep -qF '![ipad 11, pt-BR](./ipad_11__pt-BR.png)' "$MD" || fail "single underscore inside a device name broke parsing"
+[ "$(grep -o 'data:image/png;base64,' "$HTML" | wc -l | tr -d ' ')" = 9 ] || fail "HTML does not embed all 9 images"
+grep -qE 'class="missing"|Missing:' "$HTML" && fail "complete grid reports missing cells"
+python3 "$VALIDATE_HTML" "$HTML" >/dev/null || fail "grid.html is not self-contained"
+
+# Missing cells: listed; exit 1 only with --strict.
+rm "$GRID/pixel-7__pt-BR.png"
+python3 "$BUILD" "$GRID" >/dev/null 2>&1 || fail "missing cell failed without --strict"
+grep -qF 'Missing: pixel-7 x pt-BR' "$MD" || fail "missing cell not listed in Markdown"
+grep -q 'class="missing"' "$HTML" || fail "missing cell not shown in HTML"
+set +e
+python3 "$BUILD" "$GRID" --strict >/dev/null 2>&1
+STATUS=$?
+set -e
+[ "$STATUS" -eq 1 ] || fail "--strict with a missing cell exited $STATUS"
+
+# Expected devices from --devices count even with no images yet.
+set +e
+python3 "$BUILD" "$GRID" --devices iphone-se,pixel-7,ipad_11,galaxy-fold --strict >/dev/null 2>&1
+STATUS=$?
+set -e
+[ "$STATUS" -eq 1 ] || fail "expected device without images was not reported"
+
+# Before/after states produce one table per state, before first.
+STATES="$TEST_DIR/states"
+mkdir -p "$STATES"
+for state in after before; do
+  for device in iphone-se pixel-7; do
+    png "$STATES/${device}__en__${state}.png"
+  done
+done
+python3 "$BUILD" "$STATES" --strict >/dev/null || fail "state grid failed"
+[ "$(grep -c '^| Device |' "$STATES/grid.md")" = 2 ] || fail "expected one table per state"
+[ "$(grep -n '^\*\*Before\*\*' "$STATES/grid.md" | cut -d: -f1)" -lt "$(grep -n '^\*\*After\*\*' "$STATES/grid.md" | cut -d: -f1)" ] \
+  || fail "before must come first"
+
+# Usage errors exit 2.
+BAD="$TEST_DIR/bad"
+mkdir -p "$BAD"
+png "$BAD/screenshot-final.png"
+set +e
+python3 "$BUILD" "$BAD" >/dev/null 2>&1; [ $? -eq 2 ] || fail "badly named file not rejected"
+python3 "$BUILD" "$TEST_DIR/nope" >/dev/null 2>&1; [ $? -eq 2 ] || fail "missing directory not rejected"
+mkdir -p "$TEST_DIR/empty"
+python3 "$BUILD" "$TEST_DIR/empty" >/dev/null 2>&1; [ $? -eq 2 ] || fail "empty directory not rejected"
+set -e
+
+printf 'ok: evidence grid builds Markdown and self-contained HTML, orders, and reports gaps\n'

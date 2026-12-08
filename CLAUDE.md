@@ -45,7 +45,8 @@ skills/                    # Skills (each an invocable slash command via SKILL.m
 ├── status/SKILL.md        # Show workflow position and next step
 ├── review-watch/SKILL.md  # Auto-review PRs that request your review, in a loop
 ├── notifications/SKILL.md # Opt-in agent and authored-PR activity alerts
-└── change-brief/SKILL.md  # Self-contained HTML explainer of a change
+├── change-brief/SKILL.md  # Self-contained HTML explainer of a change
+└── evidence-grid/SKILL.md # Device x locale screenshot grid for PR evidence
 
 agents/                    # Subagents for specialized tasks
 ├── pr-reviewer.md         # Code review agent
@@ -144,6 +145,7 @@ Users can install via:
 | `/review-watch`  | Auto-review PRs that request your review, in a loop (REQUEST_CHANGES / APPROVE) |
 | `/notifications` | Diagnose opt-in main-agent and authored-PR review notifications               |
 | `/change-brief`  | Generate a self-contained HTML explainer of a change         |
+| `/evidence-grid` | Device x locale screenshot grid (PR table + HTML page)       |
 
 ## Subagents
 

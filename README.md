@@ -104,6 +104,7 @@ Invoke a skill as `/name` in Claude and `$name` in Codex.
 | `review-watch` | Auto-review PRs that request your review, in a loop (linters + fan-out; REQUEST_CHANGES / APPROVE) |
 | `notifications` | Diagnose and run opt-in main-agent and authored-PR activity notifications |
 | `change-brief` | Generate a sub-10-minute HTML decision brief with business logic and contextual evidence |
+| `evidence-grid` | Build a device x locale screenshot grid (Markdown table for the PR + self-contained HTML) |
 | `release` | Prepare and validate a release |
 | `release-notes` | Generate release notes |
 | `sync` | Back-merge production into development |
