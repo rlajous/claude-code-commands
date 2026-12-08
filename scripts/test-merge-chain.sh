@@ -58,6 +58,7 @@ case "$sub" in
     printf '{"state":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeable":"%s","mergeStateStatus":"%s"}\n' \
       "$(cat "$S/$n.state")" "$branch" "$head" "$(cat "$S/$n.base")" "$mergeable" "$merge" ;;
   edit)
+    [ "${MERGE_CHAIN_FAIL_EDIT:-0}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
     [ "$1" = --base ] && printf '%s' "$2" > "$S/$n.base" ;;
   merge)
     [ "${MERGE_CHAIN_FAIL_MERGE:-0}" = 1 ] && { echo "GraphQL: Required status check is expected" >&2; exit 1; }
@@ -69,6 +70,23 @@ case "$sub" in
     git --git-dir="$O" merge-base --is-ancestor "$main" "$head" || { echo "not based on main" >&2; exit 1; }
     squash="$(git --git-dir="$O" commit-tree "$head^{tree}" -p "$main" -m "squash #$n")"
     git --git-dir="$O" update-ref refs/heads/main "$squash"
+    if [ "${MERGE_CHAIN_MAIN_EDIT:-0}" = 1 ]; then
+      # Simulate another PR landing on main right after this merge, editing app.txt.
+      index_file="$S/main-edit.index"
+      GIT_INDEX_FILE="$index_file" git --git-dir="$O" read-tree refs/heads/main
+      blob="$(printf 'from main\n' | git --git-dir="$O" hash-object -w --stdin)"
+      GIT_INDEX_FILE="$index_file" git --git-dir="$O" update-index --cacheinfo "100644,$blob,app.txt"
+      tree="$(GIT_INDEX_FILE="$index_file" git --git-dir="$O" write-tree)"
+      edit="$(git --git-dir="$O" commit-tree "$tree" -p refs/heads/main -m "main edit")"
+      git --git-dir="$O" update-ref refs/heads/main "$edit"
+      rm -f "${index_file:?}"
+    fi
+    if [ -n "${MERGE_CHAIN_MOVE_ON_MERGE:-}" ]; then
+      # Simulate the author pushing to the next PR while the chain runs.
+      moved="$(git --git-dir="$O" rev-parse "refs/heads/$MERGE_CHAIN_MOVE_ON_MERGE")"
+      extra="$(git --git-dir="$O" commit-tree "$moved^{tree}" -p "$moved" -m "late push")"
+      git --git-dir="$O" update-ref "refs/heads/$MERGE_CHAIN_MOVE_ON_MERGE" "$extra"
+    fi
     printf 'MERGED' > "$S/$n.state" ;;
 esac
 GH
@@ -138,7 +156,7 @@ for n in 1 2; do
 done
 [ "$(cat "$STATE/3.state")" = OPEN ] || fail "conflicting PR was merged"
 [ "$(cat "$STATE/3.base")" = main ] || fail "PR #3 was not retargeted before the wait"
-rm -f "$STATE/3.merge"
+rm -f "${STATE:?}/3.merge"
 
 # Resume from #3: already rebased onto main, so it merges directly.
 bash "$SCRIPT" --merge --interval 0 --timeout 0 3 > "$TEST_DIR/merge.log" 2>&1 || fail "resume failed: $(cat "$TEST_DIR/merge.log")"
@@ -154,5 +172,54 @@ git -C "$WORK" cat-file -e "origin/main:d.txt" 2>/dev/null && fail "unrelated PR
 [ "$(git -C "$WORK" rev-list --count origin/main~1..origin/c)" = 1 ] || fail "c was not rebased onto main"
 grep -q -- '--match-head-commit' "$STATE/calls.log" || fail "merge did not pin the head commit"
 [ "$(git -C "$WORK" worktree list | wc -l | tr -d ' ')" = 1 ] || fail "temporary worktree left behind"
+
+# ---- More failure paths, each on a fresh stack based on the current main ----
+git -C "$WORK" fetch -q origin && git -C "$WORK" checkout -q -B main origin/main
+# new_pr <number> <branch> <base branch in git> <base for the PR> <file> [content]
+new_pr() {
+  git -C "$WORK" checkout -q -b "$2" "$3"
+  printf '%s\n' "${6:-$2}" > "$WORK/$5" && git -C "$WORK" add "$5" && git -C "$WORK" commit -qm "$2"
+  git -C "$WORK" push -q origin "$2"
+  printf '%s' "$2" > "$STATE/$1.branch"; printf '%s' "$4" > "$STATE/$1.base"; printf 'OPEN' > "$STATE/$1.state"
+  git -C "$WORK" checkout -q main
+}
+
+# Real rebase conflict: the second PR edits app.txt, and main changes app.txt meanwhile.
+new_pr 11 x main main x.txt
+new_pr 12 y x x app.txt "from y"
+Y_BEFORE="$(git --git-dir="$ORIGIN" rev-parse refs/heads/y)"
+if MERGE_CHAIN_MAIN_EDIT=1 bash "$SCRIPT" --merge --interval 0 --timeout 0 11 12 > "$TEST_DIR/rebase.log" 2>&1; then fail "rebase conflict did not stop"; fi
+grep -q 'rebase of #12 onto main conflicted' "$TEST_DIR/rebase.log" || fail "rebase conflict not reported: $(cat "$TEST_DIR/rebase.log")"
+grep -q "git rebase --onto origin/main .* y " "$TEST_DIR/rebase.log" || fail "rebase conflict printed no resume command"
+[ "$(cat "$STATE/12.state")" = OPEN ] || fail "conflicting PR was merged"
+[ "$(git --git-dir="$ORIGIN" rev-parse refs/heads/y)" = "$Y_BEFORE" ] || fail "conflicting branch was pushed"
+[ "$(git -C "$WORK" worktree list | wc -l | tr -d ' ')" = 1 ] || fail "worktree left behind after a rebase conflict"
+
+# UNSTABLE (failing non-required checks) needs --allow-unstable.
+git -C "$WORK" fetch -q origin && git -C "$WORK" checkout -q -B main origin/main
+new_pr 21 u main main u.txt
+printf 'UNSTABLE' > "$STATE/21.merge"
+if bash "$SCRIPT" --merge --interval 0 --timeout 0 21 > "$TEST_DIR/unstable.log" 2>&1; then fail "UNSTABLE merged without --allow-unstable"; fi
+grep -q 'not mergeable after 0s' "$TEST_DIR/unstable.log" || fail "UNSTABLE timeout not reported: $(cat "$TEST_DIR/unstable.log")"
+[ "$(cat "$STATE/21.state")" = OPEN ] || fail "UNSTABLE PR merged"
+bash "$SCRIPT" --merge --allow-unstable --interval 0 --timeout 0 21 >/dev/null 2>&1 || fail "--allow-unstable did not merge"
+[ "$(cat "$STATE/21.state")" = MERGED ] || fail "UNSTABLE PR not merged with --allow-unstable"
+
+# Retarget failure after the rebase was pushed: specific message, PR left open.
+git -C "$WORK" fetch -q origin && git -C "$WORK" checkout -q -B main origin/main
+new_pr 31 z1 main main z1.txt
+new_pr 32 z2 z1 z1 z2.txt
+if MERGE_CHAIN_FAIL_EDIT=1 bash "$SCRIPT" --merge --interval 0 --timeout 0 31 32 > "$TEST_DIR/edit.log" 2>&1; then fail "edit failure did not stop"; fi
+grep -q 'changing its base to main failed' "$TEST_DIR/edit.log" || fail "edit failure not reported: $(cat "$TEST_DIR/edit.log")"
+[ "$(cat "$STATE/32.state")" = OPEN ] || fail "PR merged after a failed retarget"
+
+# The next PR's head moves while the chain runs: stop, and never force-push over it.
+git -C "$WORK" fetch -q origin && git -C "$WORK" checkout -q -B main origin/main
+new_pr 41 w1 main main w1.txt
+new_pr 42 w2 w1 w1 w2.txt
+if MERGE_CHAIN_MOVE_ON_MERGE=w2 bash "$SCRIPT" --merge --interval 0 --timeout 0 41 42 > "$TEST_DIR/moved.log" 2>&1; then fail "moved head did not stop"; fi
+grep -q 'head moved since the chain started' "$TEST_DIR/moved.log" || fail "moved head not reported: $(cat "$TEST_DIR/moved.log")"
+[ "$(git --git-dir="$ORIGIN" log -1 --format=%s refs/heads/w2)" = "late push" ] || fail "late push was overwritten"
+[ "$(cat "$STATE/42.state")" = OPEN ] || fail "PR merged after its head moved"
 
 printf 'ok: merge-chain refuses without --merge, dry-runs, rejects unstacked chains, stops on conflict, and squash-merges a stack\n'
