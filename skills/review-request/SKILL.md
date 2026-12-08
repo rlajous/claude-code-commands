@@ -47,20 +47,19 @@ Optionally distill a one-line summary of what the PR does from its title and bod
 
 ## Step 4: Compose the Message
 
-Write a short, direct message. Guidelines:
+Write one line. Short and concise beats complete: reviewers open the link for detail.
 
-- Lead with the ask and the link.
-- Include the one-line purpose and the size so reviewers know the scope.
-- Mention CI status only if it's failing or pending (so nobody reviews a red PR by surprise).
-- @-mention the configured reviewers/teams once, if any.
-- Keep it to 2–4 lines. No filler, no emoji unless the project's own conventions use them.
+- Lead with the mention (if any), then "Review please:", the purpose, and the link.
+- Purpose: a few words on what the PR does, plus at most one short why (e.g. who decided it). No file names, branch names, or implementation detail.
+- Size: skip the numbers. Add a two-word hint only when it changes how reviewers budget time (e.g. "mostly deletions", "big diff").
+- CI: say "CI green" only if it fits; always flag failing or pending CI.
+- @-mention the configured reviewers/teams once, if any. When posting to chat, use the chat handle the user gives (e.g. a Slack group) instead of the GitHub team slug.
+- Aim for about 25 words. Never more than 2 lines. No filler, no emoji unless the project's own conventions use them.
 
 Default template:
 
 ```text
-Review please: {one-line purpose} — {url}
-Size: {size} ({+adds}/{-dels}, {files} files){, CI: {status} if not passing}
-{@reviewer1 @org/team if configured}
+{@mention if any} Review please: {purpose}. {optional short hint, CI status} {url}
 ```
 
 Adapt tone to the destination if the user specifies one (Slack vs. formal PR comment). Do not impose any particular personal writing style.
