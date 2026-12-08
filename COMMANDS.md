@@ -214,6 +214,7 @@ If CodeRabbit (or another bot reviewer) does not review the PR, the review is no
 `pr-reviewer` and `silent-failure-hunter` review it (plus `pr-test-analyzer` when tests change).
 A self-review of the diff does not count, and the PR gets a note that agents reviewed it. See
 [agent review policy](skills/review/references/agent-review-policy.md).
+
 ### Migration numbers in parallel PRs
 
 When several branches add database migrations at once, set `migrations.glob` in
