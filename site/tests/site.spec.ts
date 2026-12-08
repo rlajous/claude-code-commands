@@ -1,5 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { existsSync, readdirSync } from 'node:fs';
+
+/** Shared skill count, computed like astro.config.mjs so adding a skill does not break this test. */
+const skillCount = readdirSync(new URL('../../skills/', import.meta.url), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && existsSync(new URL(`../../skills/${entry.name}/SKILL.md`, import.meta.url))).length;
 
 const primaryRoutes = ['/', '/git-workflow/', '/git-workflow/review-watch/'];
 const repositoryApi = 'https://api.github.com/repos/rlajous/claude-code-commands';
@@ -86,7 +91,7 @@ test('landing page presents both hosts and real evidence', async ({ page }) => {
   await expect(page.getByRole('tab', { name: 'Codex' })).toBeVisible();
   await expect(page.getByLabel('Claude Code and Codex use one shared workflow')).toContainText('One shared workflow');
   await expect(page.getByRole('heading', { name: 'Ready for review' })).toBeVisible();
-  await expect(page.getByText('22 shared skills', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(`${skillCount} shared skills`, { exact: true }).first()).toBeVisible();
   const notificationImages = page.locator('[data-notification-image]');
   await expect(notificationImages).toHaveCount(3);
   await notificationImages.last().scrollIntoViewIfNeeded();

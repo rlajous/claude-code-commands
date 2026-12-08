@@ -106,7 +106,7 @@ import re
 from pathlib import Path
 
 skills = sorted(Path("skills").glob("*/SKILL.md"))
-assert len(skills) == 22, len(skills)
+assert len(skills) == 23, len(skills)
 for path in skills:
     text = path.read_text()
     match = re.match(r"^---\n(.*?)\n---\n+(.*)$", text, re.S)
@@ -122,7 +122,7 @@ for path in skills:
     if lines > 500:
         print(f"WARN {path} has {lines} lines")
 PY
-then ok "22 shared skills have valid neutral instructions"
+then ok "23 shared skills have valid neutral instructions"
 else err "skill count, frontmatter, or runtime-neutral wording failed validation"
 fi
 
@@ -132,7 +132,7 @@ from pathlib import Path
 root = Path.cwd()
 link = root / ".agents" / "skills"
 assert link.is_symlink() and link.readlink() == Path("../skills")
-assert len(list(link.resolve().glob("*/SKILL.md"))) == 22
+assert len(list(link.resolve().glob("*/SKILL.md"))) == 23
 
 resources = (
     "skills/review-watch/scripts/review-watch.sh",
@@ -360,6 +360,7 @@ if bash scripts/test-skill-resource-paths.sh >/dev/null; then ok "skill-local re
 if bash scripts/test-generate-codex-agents.sh >/dev/null; then ok "Codex agent generator safety"; else err "Codex agent generator safety"; fi
 if bash scripts/test-sh-portability.sh >/dev/null; then ok "POSIX sh portability check"; else err "POSIX sh portability check"; fi
 if bash scripts/test-merge-chain.sh >/dev/null; then ok "stacked PR merge chain"; else err "stacked PR merge chain"; fi
+if bash scripts/test-evidence-grid.sh >/dev/null; then ok "evidence grid builder"; else err "evidence grid builder"; fi
 if bash scripts/test-sync-agent-skills.sh >/dev/null; then ok "user-wide skill sync"; else err "user-wide skill sync"; fi
 if bash scripts/test-agent-review-policy.sh >/dev/null; then ok "agent review fallback policy"; else err "agent review fallback policy"; fi
 if bash scripts/test-safe-rm-hook.sh >/dev/null; then ok "safe-rm PreToolUse guard"; else err "safe-rm PreToolUse guard"; fi
