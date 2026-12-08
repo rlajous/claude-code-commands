@@ -321,6 +321,15 @@ gh pr edit {PR_NUMBER} --add-label "needs-review,bug"
 gh pr edit {PR_NUMBER} --add-assignee @me
 ```
 
+### Make Sure the PR Gets a Real Review
+
+If the repository uses a bot reviewer (CodeRabbit or similar), check it after the PR is created. When
+it is rate-limited, skips the PR, is paused, posts only a summary, or has not reviewed about 15 minutes
+after creation, do not wait for it: run the agent review in
+`{SKILL_DIR}/../review/references/agent-review-policy.md` (`pr-reviewer` + `silent-failure-hunter`,
+plus `pr-test-analyzer` when tests changed). A self-review of the diff does not count, including
+your own read of it. Fix real findings, push, and add the "Reviewed by agents" note to the PR.
+
 ## Step 8: Link to Issue Tracker
 
 ### Linear (via MCP)

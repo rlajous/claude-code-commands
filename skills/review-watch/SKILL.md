@@ -92,6 +92,8 @@ Collect all Tier-1 findings with file, line, and the rule that fired. Anything a
 
 Run the standard review: delegate, through the active host's subagent mechanism, to the specialized reviewers used by the `review` skill (`pr-reviewer` always; `silent-failure-hunter`, `type-design-analyzer`, `pr-test-analyzer`, `comment-analyzer` by changed-file type), in parallel (Claude Code: Sonnet workers, at most two at a time; run every applicable specialist in batches). Hand each the PR number/repo, `baseRefOid` as `BASE_SHA`, `headRefOid` as `HEAD_SHA`, the changed-file list, and the diff.
 
+When a bot reviewer (CodeRabbit or similar) did not review this head SHA, Tier 2 is mandatory, never skipped as "already reviewed", and must include `pr-reviewer` and `silent-failure-hunter` (plus `pr-test-analyzer` when tests change). A self-review of the diff does not count. Follow `{SKILL_DIR}/../review/references/agent-review-policy.md`, including the PR note that agents reviewed it.
+
 Aggregate and de-duplicate their findings. Keep only findings with **confidence ≥ 80** and drop the false-positive classes (pre-existing, linter-catchable, intentionally-silenced, formatter-style, speculative) — the same bar as the `review` skill. Assign each survivor a severity (BLOCKING / HIGH / MEDIUM / LOW).
 
 ## Step 6: Decide and Post

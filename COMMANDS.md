@@ -210,6 +210,11 @@ Commands are designed to work together in workflows:
 4. `/finish` - Push and create PR
 5. `/review` - Comprehensive code review on the PR
 
+If CodeRabbit (or another bot reviewer) does not review the PR, the review is not skipped:
+`pr-reviewer` and `silent-failure-hunter` review it (plus `pr-test-analyzer` when tests change).
+A self-review of the diff does not count, and the PR gets a note that agents reviewed it. See
+[agent review policy](skills/review/references/agent-review-policy.md).
+
 ### Review Automation Flow
 
 Use Review Watch when you want a lightweight daemon to detect review requests and the active host
