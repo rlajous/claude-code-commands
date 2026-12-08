@@ -9,6 +9,7 @@
   linked for Claude Code and Codex without a plugin prefix, skills created in `~/.claude/skills` or
   `$CODEX_HOME/skills` are adopted into the store, and claude.ai synced skills are shared with
   non-Claude agents.
+
 ### Changed
 
 - Make agent review mandatory when a bot reviewer such as CodeRabbit does not review a PR (rate
