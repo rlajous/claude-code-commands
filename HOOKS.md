@@ -37,10 +37,21 @@ After an eligible command, the script:
 3. Resolves the current commit SHA.
 4. Checks `.git-workflow/.git-workflow-reviewed-shas` to avoid reviewing the same SHA twice.
 5. Builds a bounded diff for the new commit or push state.
-6. Produces the host-specific output format successfully.
-7. Records the SHA only after useful review context was delivered, keeping failures retryable.
+6. Runs the POSIX sh portability check on changed files that run under `sh` and appends any bashisms.
+7. Produces the host-specific output format successfully.
+8. Records the SHA only after useful review context was delivered, keeping failures retryable.
 
 The reviewed-SHA ledger is local generated state and should be git-ignored. A legacy `.claude/.git-workflow-reviewed-shas` ledger is read for duplicate suppression, but new entries are written only to `.git-workflow/`.
+
+## POSIX sh portability
+
+When the reviewed commits change shell code that runs under `sh` (sh-shebang scripts, CodeBuild
+`buildspec*.yml`, Dockerfile `RUN`, `shell: sh` workflow steps, or `sh -c` strings in YAML), the
+hook runs `skills/review/scripts/check-sh-portability.py` and appends a
+`----- POSIX sh portability -----` section with `path:line` findings such as `[[`, `<<<`, or arrays.
+It uses `shellcheck -s sh`, then `checkbashisms`, then built-in patterns with a "degraded" warning
+when neither tool is installed. A failure of this check is reported in the payload and never fails
+the hook. See [sh portability](skills/review/references/sh-portability.md).
 
 ## Review behavior
 

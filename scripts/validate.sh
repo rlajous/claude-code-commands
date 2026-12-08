@@ -358,6 +358,7 @@ if bash scripts/test-runtime-state.sh >/dev/null; then ok "runtime state precede
 if bash scripts/test-sync-project.sh >/dev/null; then ok "setup/update synchronization behavior"; else err "setup/update synchronization behavior"; fi
 if bash scripts/test-skill-resource-paths.sh >/dev/null; then ok "skill-local resources and compatibility wrappers"; else err "skill-local resource paths or wrappers"; fi
 if bash scripts/test-generate-codex-agents.sh >/dev/null; then ok "Codex agent generator safety"; else err "Codex agent generator safety"; fi
+if bash scripts/test-sh-portability.sh >/dev/null; then ok "POSIX sh portability check"; else err "POSIX sh portability check"; fi
 if bash scripts/test-sync-agent-skills.sh >/dev/null; then ok "user-wide skill sync"; else err "user-wide skill sync"; fi
 if bash scripts/test-agent-review-policy.sh >/dev/null; then ok "agent review fallback policy"; else err "agent review fallback policy"; fi
 if bash scripts/test-safe-rm-hook.sh >/dev/null; then ok "safe-rm PreToolUse guard"; else err "safe-rm PreToolUse guard"; fi

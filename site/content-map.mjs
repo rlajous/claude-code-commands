@@ -95,4 +95,5 @@ export const specialRoutes = new Map([
   ['LICENSE', 'https://github.com/rlajous/claude-code-commands/blob/main/LICENSE'],
   ['CLAUDE.md', 'https://github.com/rlajous/claude-code-commands/blob/main/CLAUDE.md'],
   ['skills/review/references/agent-review-policy.md', 'https://github.com/rlajous/claude-code-commands/blob/main/skills/review/references/agent-review-policy.md'],
+  ['skills/review/references/sh-portability.md', 'https://github.com/rlajous/claude-code-commands/blob/main/skills/review/references/sh-portability.md'],
 ]);
