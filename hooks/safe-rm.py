@@ -9,8 +9,9 @@ because it can never expand to nothing.
 
 Contract (shared by Claude Code and Codex): read the hook JSON on stdin, inspect
 `tool_input.command`, and exit 2 with the reason on stderr to block the call. Exit 0 allows it.
-Malformed input exits 1, a non-blocking hook error, so a broken payload never silently passes
-as "checked".
+A malformed payload exits 1: a non-blocking hook error, reported on stderr. That is deliberately
+fail-open, so a host payload change cannot block every Bash call. An rm command that the guard
+fails to analyze is blocked (fail-closed).
 
 Opt out per project with `safe-rm: false` in `.git-workflow/git-workflow.local.md` (found from the
 working directory upward), or per session with `GIT_WORKFLOW_SAFE_RM=off`.
@@ -24,11 +25,12 @@ import re
 import sys
 from pathlib import Path
 
-# Words that run a later word as the command (`sudo -u root rm`, `timeout 5 rm`, `env X=1 rm`).
+# Words that run a later word as the command (`sudo -u root rm`, `timeout 5 rm`, `env X=1 rm`,
+# `find . -exec rm`).
 # Their options may take values, so the guard looks for the first later word that is `rm`.
 WRAPPERS = {
     "sudo", "doas", "command", "builtin", "exec", "nice", "nohup", "time", "env", "timeout",
-    "xargs", "ionice", "stdbuf", "busybox", "chrt", "setsid", "unbuffer",
+    "xargs", "ionice", "stdbuf", "busybox", "chrt", "setsid", "unbuffer", "find",
 }
 # Shell keywords that can precede a command in the same simple command after splitting on `;`.
 KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}"}
@@ -149,6 +151,14 @@ def split_commands(command: str) -> tuple[list[list[Token]], list[str]]:
                     continue
                 if command.startswith("$(", i):
                     end = substitution_end(command, i)
+                    nested.append(command[i + 2 : end])
+                    token.raw += command[i : end + 1]
+                    i = end + 1
+                    continue
+                if command[i] == "`":
+                    end = command.find("`", i + 1)
+                    end = n - 1 if end == -1 else end
+                    nested.append(command[i + 1 : end])
                     token.raw += command[i : end + 1]
                     i = end + 1
                     continue
@@ -163,6 +173,7 @@ def split_commands(command: str) -> tuple[list[list[Token]], list[str]]:
             token.expansions.append(len(token.raw))
             if command.startswith("$(", i):
                 end = substitution_end(command, i)
+                nested.append(command[i + 2 : end])
                 token.raw += command[i : end + 1]
                 i = end + 1
                 continue
@@ -174,6 +185,13 @@ def split_commands(command: str) -> tuple[list[list[Token]], list[str]]:
                 continue
             token.raw += ch
             i += 1
+            continue
+        if ch == "`":
+            end = command.find("`", i + 1)
+            end = n - 1 if end == -1 else end
+            nested.append(command[i + 1 : end])
+            token.raw += command[i : end + 1]
+            i = end + 1
             continue
         if ch == "#" and not token:
             end = command.find("\n", i)
@@ -275,9 +293,34 @@ def rm_arguments(words: list[Token]) -> list[Token] | None:
 
 
 def unquote(raw: str) -> str:
-    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\"":
-        return raw[1:-1]
-    return raw
+    """Remove one level of shell quoting and escaping, as the shell does before running a word."""
+    out = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch == "'":
+            end = raw.find("'", i + 1)
+            end = n if end == -1 else end
+            out.append(raw[i + 1 : end])
+            i = end + 1
+        elif ch == '"':
+            i += 1
+            while i < n and raw[i] != '"':
+                if raw[i] == "\\" and i + 1 < n and raw[i + 1] in '$`"\\\n':
+                    out.append(raw[i + 1])
+                    i += 2
+                    continue
+                out.append(raw[i])
+                i += 1
+            i += 1
+        elif ch == "\\" and i + 1 < n:
+            out.append(raw[i + 1])
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
 
 
 def nested_scripts(words: list[Token]) -> list[str]:
@@ -298,14 +341,20 @@ def nested_scripts(words: list[Token]) -> list[str]:
     return []
 
 
+MAX_DEPTH = 6
+
+
 def find_violations(command: str, depth: int = 0) -> list[tuple[str, list[str]]]:
-    """Return `(word, unguarded expansions)` for every risky rm argument in `command`."""
+    """Return `(word, unguarded expansions)` for every risky rm argument in `command`.
+
+    Nested code (`$(...)`, backticks, `bash -c`, `eval`, heredocs fed to a shell) is scanned
+    recursively. Code nested deeper than MAX_DEPTH that mentions rm is reported rather than
+    skipped, so deep nesting cannot be used to slip past the guard.
+    """
     violations = []
     commands, nested = split_commands(command)
     for words in commands:
-        if depth < 3:
-            for script in nested_scripts(words):
-                violations.extend(find_violations(script, depth + 1))
+        nested.extend(nested_scripts(words))
         arguments = rm_arguments(words)
         if arguments is None:
             continue
@@ -328,9 +377,13 @@ def find_violations(command: str, depth: int = 0) -> list[tuple[str, list[str]]]
             problems = unguarded_expansions(word)
             if problems:
                 violations.append((word.raw, problems))
-    if depth < 3:
-        for script in nested:
-            violations.extend(find_violations(script, depth + 1))
+    for script in nested:
+        if "rm" not in script:
+            continue
+        if depth + 1 >= MAX_DEPTH:
+            violations.append((script.strip()[:80], ["nesting too deep to check"]))
+            continue
+        violations.extend(find_violations(script, depth + 1))
     return violations
 
 
@@ -355,7 +408,10 @@ def suggestion(word: str, problems: list[str]) -> str:
     quoted = '"' in word
     for problem in problems:
         name = problem.strip("${}")
-        name = re.match(r"[A-Za-z_][A-Za-z0-9_]*|.", name).group(0)
+        match = re.match(r"[A-Za-z_][A-Za-z0-9_]*|.", name)
+        if not match:
+            continue
+        name = match.group(0)
         guarded = "${" + name + ":?}"
         fixed = fixed.replace(problem, guarded if quoted else f'"{guarded}"', 1)
     return fixed
@@ -379,14 +435,26 @@ def main() -> int:
 
     if "rm" not in command or opted_out(cwd):
         return 0
-    violations = find_violations(command)
-    if not violations:
+    try:
+        violations = find_violations(command)
+        rendered = [(word, problems, suggestion(word, problems)) for word, problems in violations]
+    except Exception as error:  # noqa: BLE001 - fail closed: an unanalyzable rm command is blocked
+        print(
+            f"Blocked by git-workflow safe-rm: could not analyze this rm command ({type(error).__name__}: {error}). "
+            "Simplify it, or set GIT_WORKFLOW_SAFE_RM=off for this call if it is safe.",
+            file=sys.stderr,
+        )
+        return 2
+    if not rendered:
         return 0
 
     lines = ["Blocked by git-workflow safe-rm: `rm` with an unguarded variable in its path."]
-    for word, problems in violations:
+    for word, problems, fixed in rendered:
+        if problems == ["nesting too deep to check"]:
+            lines.append(f"  {word}  ->  nested more than {MAX_DEPTH} levels deep; flatten it to let the guard check it")
+            continue
         lines.append(f"  {word}  ->  {', '.join(problems)} may be empty or unset")
-        lines.append(f"  use: {suggestion(word, problems)}")
+        lines.append(f"  use: {fixed}")
     lines.append(
         'Use "${VAR:?}" so the shell aborts when VAR is empty or unset, or write the literal path. '
         "Opt out with `safe-rm: false` in .git-workflow/git-workflow.local.md."

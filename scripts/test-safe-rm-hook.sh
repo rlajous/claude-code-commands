@@ -70,6 +70,11 @@ expect_block "sh -c 'rm -rf \$D'"
 expect_block 'eval "rm -rf $D"'
 expect_block $'bash <<EOF\nrm -rf $D/*\nEOF'
 expect_block $'sh <<\'EOF\'\nrm -rf $D/*\nEOF'
+expect_block 'echo $(rm -rf $DIR/*)'
+expect_block 'x=$(rm -rf $D/*)'
+expect_block 'echo "$(rm -rf $D)"'
+expect_block 'echo `rm -rf $D/*`'
+expect_block 'find . -name "*.tmp" -exec rm -rf $D {} \;'
 
 # The message shows the guarded form.
 run_hook 'rm -rf $D/*'
@@ -103,6 +108,13 @@ expect_allow 'rm -f x 2>"$LOG"'
 expect_allow 'rm x > $OUT'
 expect_allow 'rm -f x 2>&1 >$OUT'
 expect_allow 'ssh host ls'
+
+# Code nested deeper than the guard scans is blocked, not skipped.
+DEEP='rm -rf $D'
+for _ in 1 2 3 4 5 6 7; do DEEP="eval $(printf '%q' "$DEEP")"; done
+run_hook "$DEEP"
+[ "$STATUS" -eq 2 ] || fail "deeply nested rm was allowed ($STATUS): $DEEP"
+expect_allow 'echo $(date) && rm -rf build'
 
 # Opt-out: project file and environment variable.
 mkdir -p "$TEST_DIR/opted/.git-workflow"
