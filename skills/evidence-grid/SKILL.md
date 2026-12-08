@@ -75,17 +75,29 @@ before uploading. Without `--strict` the cell says `missing` and the grid lists 
 
 ## Step 4: Put it in the PR
 
-1. `gh pr edit --body-file` **replaces the whole description**, so start from the current one:
-   `gh pr view 123 --json body -q .body > body.md` (in the image directory), insert the contents of
-   `grid.md` where the evidence belongs (for example the `UI` section), and keep the `./file`
-   references.
-2. Run gh **from the image directory**, attaching every image the table references (PNG, JPEG,
-   and WebP are accepted; names must not contain spaces):
+1. `gh pr edit --body-file` **replaces the whole description**, so start from the current one and
+   stop if it could not be read:
 
    ```bash
    cd ~/Desktop/pr-evidence/pr-123-grid
+   gh pr view 123 --json body -q .body > body.md || exit 1
+   [ -s body.md ] || { echo "empty PR body read; not editing" >&2; exit 1; }
+   ```
+
+   Insert the contents of `grid.md` where the evidence belongs (for example the `UI` section) and
+   keep the `./file` references.
+2. Attach every image the table references (PNG, JPEG, WebP, any letter case; names must not
+   contain spaces), and check that the count matches before editing:
+
+   ```bash
    set --
-   for f in *__*.png *__*.jpg *__*.jpeg *__*.webp; do [ -f "$f" ] && set -- "$@" --attach "./$f"; done
+   for f in *__*; do
+     case "$(printf '%s' "$f" | tr 'A-Z' 'a-z')" in
+       *.png|*.jpg|*.jpeg|*.webp) [ -f "$f" ] && set -- "$@" --attach "./$f" ;;
+     esac
+   done
+   refs="$(grep -o '](\./[^)]*)' body.md | sort -u | wc -l | tr -d ' ')"
+   [ "$(( $# / 2 ))" -eq "$refs" ] || { echo "attachments ($(( $# / 2 ))) != image references ($refs)" >&2; exit 1; }
    gh pr edit 123 --body-file body.md "$@"
    ```
 

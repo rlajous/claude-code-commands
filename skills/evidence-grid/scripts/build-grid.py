@@ -42,7 +42,7 @@ def label(value: str) -> str:
     return value.replace("-", " ").replace("_", " ")
 
 
-def main() -> int:
+def run() -> int:
     parser = argparse.ArgumentParser(description="Build a device x locale screenshot grid for a PR.")
     parser.add_argument("directory", help="directory with <device>__<locale>[__<state>].png files")
     parser.add_argument("--devices", default="", help="comma-separated device order (also the expected set)")
@@ -57,12 +57,15 @@ def main() -> int:
         print(f"build-grid: {source} is not a directory", file=sys.stderr)
         return 2
     out = Path(args.out) if args.out else source
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)  # OSError here is mapped to exit 2 by main()
 
     cells: dict[tuple[str, str, str], Path] = {}
     bad_names = []
     for path in sorted(source.iterdir()):
         if path.suffix.lower() not in EXTENSIONS or not path.is_file():
+            # A capture saved as .heic/.gif, or a broken link, would otherwise just look "missing".
+            if "__" in path.name:
+                print(f"warning: skipped {path.name} (not a readable PNG, JPEG, or WebP file)", file=sys.stderr)
             continue
         match = NAME.match(path.stem)
         # Spaces would break both the Markdown image link and the `--attach` loop.
@@ -113,7 +116,7 @@ def main() -> int:
         lines.append("")
     if missing:
         lines += ["Missing: " + ", ".join(missing), ""]
-    (out / "grid.md").write_text("\n".join(lines), encoding="utf-8")
+    markdown = "\n".join(lines)
 
     # HTML: everything inline so the page works offline and as a private artifact.
     sections = []
@@ -174,6 +177,8 @@ figcaption {{ color: var(--muted); font-size: 12px; margin-top: 4px; }}
 </body>
 </html>
 """
+    # Write both only after both rendered, so a failure never leaves a mismatched pair.
+    (out / "grid.md").write_text(markdown, encoding="utf-8")
     (out / "grid.html").write_text(page, encoding="utf-8")
 
     print(f"wrote {out / 'grid.md'} and {out / 'grid.html'} ({len(cells)} images)")
@@ -181,6 +186,15 @@ figcaption {{ color: var(--muted); font-size: 12px; margin-top: 4px; }}
         print("missing cells: " + ", ".join(missing), file=sys.stderr)
         return 1 if args.strict else 0
     return 0
+
+
+def main() -> int:
+    """Map I/O failures to exit 2, so they are never read as "missing cells" (exit 1)."""
+    try:
+        return run()
+    except OSError as error:
+        print(f"build-grid: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

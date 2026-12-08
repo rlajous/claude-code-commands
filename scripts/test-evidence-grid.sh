@@ -76,6 +76,24 @@ python3 "$BUILD" "$STATES" --strict >/dev/null || fail "state grid failed"
 [ "$(grep -n '^\*\*Before\*\*' "$STATES/grid.md" | cut -d: -f1)" -lt "$(grep -n '^\*\*After\*\*' "$STATES/grid.md" | cut -d: -f1)" ] \
   || fail "before must come first"
 
+# Unsupported captures are reported, not silently treated as missing.
+printf 'x' > "$STATES/ipad__en__after.heic"
+WARN="$(python3 "$BUILD" "$STATES" 2>&1 >/dev/null || true)"
+printf '%s' "$WARN" | grep -q 'skipped ipad__en__after.heic' || fail "unsupported capture not reported: $WARN"
+rm "$STATES/ipad__en__after.heic"
+
+# I/O failures exit 2 (not the --strict code 1) and leave no half-written pair.
+if [ "$(id -u)" != 0 ]; then
+  READONLY="$TEST_DIR/readonly"
+  mkdir -p "$READONLY" && chmod 500 "$READONLY"
+  set +e
+  python3 "$BUILD" "$STATES" --out "$READONLY/out" >/dev/null 2>&1
+  STATUS=$?
+  set -e
+  chmod 700 "$READONLY"
+  [ "$STATUS" -eq 2 ] || fail "unwritable output exited $STATUS"
+fi
+
 # Usage errors exit 2.
 BAD="$TEST_DIR/bad"
 mkdir -p "$BAD"
