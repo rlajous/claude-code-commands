@@ -76,6 +76,27 @@ python3 "$BUILD" "$STATES" --strict >/dev/null || fail "state grid failed"
 [ "$(grep -n '^\*\*Before\*\*' "$STATES/grid.md" | cut -d: -f1)" -lt "$(grep -n '^\*\*After\*\*' "$STATES/grid.md" | cut -d: -f1)" ] \
   || fail "before must come first"
 
+# A state with a missing cell is labeled with its state, and --strict fails.
+rm "${STATES:?}/pixel-7__en__after.png"
+python3 "$BUILD" "$STATES" >/dev/null 2>&1 || fail "partial state failed without --strict"
+grep -qF 'Missing: pixel-7 x en (after)' "$STATES/grid.md" || fail "missing after cell not labeled: $(cat "$STATES/grid.md")"
+set +e
+python3 "$BUILD" "$STATES" --strict >/dev/null 2>&1
+STATUS=$?
+set -e
+[ "$STATUS" -eq 1 ] || fail "partial state with --strict exited $STATUS"
+png "$STATES/pixel-7__en__after.png"
+
+# User text is escaped in the HTML page.
+ESC="$TEST_DIR/escape"
+mkdir -p "$ESC"
+png "$ESC/phone__a&b.png"
+python3 "$BUILD" "$ESC" --title '<img src=x onerror=alert(1)>' >/dev/null || fail "escape grid failed"
+grep -q '<img src=x' "$ESC/grid.html" && fail "title was not escaped in grid.html"
+grep -qF '&lt;img src=x onerror=alert(1)&gt;' "$ESC/grid.html" || fail "escaped title missing"
+grep -qF 'a&amp;b' "$ESC/grid.html" || fail "locale was not escaped in grid.html"
+python3 "$VALIDATE_HTML" "$ESC/grid.html" >/dev/null || fail "escaped grid.html is not self-contained"
+
 # Unsupported captures are reported, not silently treated as missing.
 printf 'x' > "$STATES/ipad__en__after.heic"
 WARN="$(python3 "$BUILD" "$STATES" 2>&1 >/dev/null || true)"
@@ -92,6 +113,16 @@ if [ "$(id -u)" != 0 ]; then
   set -e
   chmod 700 "$READONLY"
   [ "$STATUS" -eq 2 ] || fail "unwritable output exited $STATUS"
+  [ ! -e "$READONLY/out/grid.md" ] && [ ! -e "$READONLY/out/grid.html" ] || fail "a partial grid was written"
+  # Output directory exists but grid.html cannot be written: grid.md must not be written either.
+  OUT2="$TEST_DIR/out2"
+  mkdir -p "$OUT2/grid.html"
+  set +e
+  python3 "$BUILD" "$STATES" --out "$OUT2" >/dev/null 2>&1
+  STATUS=$?
+  set -e
+  [ "$STATUS" -eq 2 ] || fail "unwritable grid.html exited $STATUS"
+  [ ! -e "$OUT2/grid.md" ] || fail "grid.md written although grid.html failed"
 fi
 
 # Usage errors exit 2.

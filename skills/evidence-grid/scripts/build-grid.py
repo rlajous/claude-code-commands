@@ -177,9 +177,23 @@ figcaption {{ color: var(--muted); font-size: 12px; margin-top: 4px; }}
 </body>
 </html>
 """
-    # Write both only after both rendered, so a failure never leaves a mismatched pair.
-    (out / "grid.md").write_text(markdown, encoding="utf-8")
-    (out / "grid.html").write_text(page, encoding="utf-8")
+    # Write both to temporary files, then move them into place, so a failure never leaves a
+    # new grid.md next to an old or missing grid.html.
+    pending = [(out / "grid.md", markdown), (out / "grid.html", page)]
+    temporary = []
+    try:
+        for target, content in pending:
+            staged = target.with_name(f".{target.name}.tmp")
+            staged.write_text(content, encoding="utf-8")
+            temporary.append((staged, target))
+        for staged, target in temporary:
+            if target.is_dir():
+                raise IsADirectoryError(f"{target} is a directory")
+        for staged, target in temporary:
+            staged.replace(target)
+    finally:
+        for staged, _ in temporary:
+            staged.unlink(missing_ok=True)
 
     print(f"wrote {out / 'grid.md'} and {out / 'grid.html'} ({len(cells)} images)")
     if missing:
