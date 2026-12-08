@@ -14,8 +14,7 @@ parallel work does not:
 - **Shared groundwork**: merge the groundwork PR first (keep it small so review is fast), then
   branch the rest from the updated `main`.
 - **Many workers in parallel**: give each worker its own branch from `main` and its own files.
-  Shared files (CHANGELOG, a registry, a migrations folder) are where parallel PRs collide; see the
-  [migration number check](../CONFIGURATION.md#migrations).
+  Shared files (CHANGELOG, a registry, a migrations folder) are where parallel PRs collide.
 
 A stack of three PRs means three CI runs per merge round and a force-push to every PR above the one
 that merged. Use it deliberately.
@@ -71,7 +70,8 @@ Safety properties:
 
 - Validates first: every PR is open, the first targets the base, and each PR contains the previous
   PR's head. Otherwise it stops before changing anything.
-- Works in a temporary worktree; your checkout and its uncommitted changes are untouched.
+- Works in a temporary worktree with a detached HEAD: it never creates or resets local branches, so
+  your checkout, its uncommitted changes, and unpushed local commits are untouched.
 - Does not delete branches. Delete them after the chain lands, so GitHub never closes a PR whose
   base branch disappeared.
 - Stops on a rebase conflict, a `DIRTY` or `BEHIND` PR, a head that moved, or the timeout. When it

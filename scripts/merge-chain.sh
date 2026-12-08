@@ -147,8 +147,8 @@ cleanup() {
 trap cleanup EXIT
 if [ "$MODE" = "merge" ]; then
   WORKTREE="$(mktemp -d "${TMPDIR:-/tmp}/merge-chain.XXXXXX")"
-  git fetch -q origin "$BASE"
-  git worktree add -q --detach "$WORKTREE" "origin/$BASE"
+  git fetch -q origin "$BASE" || die "could not fetch $BASE"
+  git worktree add -q --detach "$WORKTREE" "origin/$BASE" || die "could not create a temporary worktree"
 fi
 
 for index in "${!PRS[@]}"; do
@@ -166,18 +166,22 @@ for index in "${!PRS[@]}"; do
       printf '  [dry-run] gh pr edit %s --base %s\n' "$pr" "$BASE"
       head="<rebased-head-of-#$pr>"
     else
-      git -C "$WORKTREE" fetch -q origin "$BASE"
-      git -C "$WORKTREE" fetch -q origin "$branch"
-      [ "$(git -C "$WORKTREE" rev-parse FETCH_HEAD)" = "$head" ] \
+      git -C "$WORKTREE" fetch -q origin "$BASE" "$branch" \
+        || stop "$((index - 1))" "could not fetch $BASE and $branch"
+      [ "$(git -C "$WORKTREE" rev-parse "refs/remotes/origin/$branch")" = "$head" ] \
         || stop "$((index - 1))" "PR #$pr head moved since the chain started; run the chain from #$pr"
-      git -C "$WORKTREE" checkout -q -B "$branch" "$head"
-      printf '  + git rebase --onto origin/%s %s %s\n' "$BASE" "${upstream:0:12}" "$branch"
-      if ! git -C "$WORKTREE" rebase -q --onto "origin/$BASE" "$upstream" "$branch"; then
+      # Detached HEAD: never create or reset a local branch, which is shared with the caller's
+      # checkout (it may be checked out there, or hold unpushed commits).
+      git -C "$WORKTREE" checkout -q --detach "$head"
+      printf '  + git rebase --onto origin/%s %s (detached at %s)\n' "$BASE" "${upstream:0:12}" "$branch"
+      if ! git -C "$WORKTREE" rebase -q --onto "origin/$BASE" "$upstream"; then
         git -C "$WORKTREE" rebase --abort >/dev/null 2>&1 || true
         stop "$((index - 1))" "rebase of #$pr onto $BASE conflicted"
       fi
-      run git -C "$WORKTREE" push -q --force-with-lease="$branch:$head" origin "$branch"
-      run gh pr edit "$pr" --base "$BASE"
+      run git -C "$WORKTREE" push -q --force-with-lease="refs/heads/$branch:$head" origin "HEAD:refs/heads/$branch" \
+        || stop "$((index - 1))" "push of the rebased #$pr was rejected (someone pushed to $branch?)"
+      run gh pr edit "$pr" --base "$BASE" \
+        || stop "$((index - 1))" "#$pr was rebased and pushed, but changing its base to $BASE failed; run gh pr edit $pr --base $BASE"
       head="$(git -C "$WORKTREE" rev-parse HEAD)"
     fi
   fi
@@ -188,7 +192,10 @@ for index in "${!PRS[@]}"; do
   else
     printf '  [dry-run] wait until PR #%s is MERGEABLE (CLEAN/HAS_HOOKS%s)\n' "$pr" "$([ "$ALLOW_UNSTABLE" -eq 1 ] && printf '/UNSTABLE')"
   fi
-  run gh pr merge "$pr" --squash --match-head-commit "$head"
+  if ! run gh pr merge "$pr" --squash --match-head-commit "$head"; then
+    [ "$MODE" = "merge" ] || exit 1
+    stop "$index" "merging #$pr failed (branch protection, checks, or GitHub error); merge it by hand"
+  fi
 done
 
 printf '\nmerge-chain: %s complete for %s\n' "$MODE" "${PRS[*]}"

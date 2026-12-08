@@ -57,6 +57,7 @@ case "$sub" in
   edit)
     [ "$1" = --base ] && printf '%s' "$2" > "$S/$n.base" ;;
   merge)
+    [ "${MERGE_CHAIN_FAIL_MERGE:-0}" = 1 ] && { echo "GraphQL: Required status check is expected" >&2; exit 1; }
     [ "$1" = --squash ] && [ "$2" = --match-head-commit ] || { echo "unexpected merge args" >&2; exit 1; }
     head="$(git --git-dir="$O" rev-parse "refs/heads/$branch")"
     [ "$3" = "$head" ] || { echo "head mismatch" >&2; exit 1; }
@@ -94,9 +95,26 @@ if bash "$SCRIPT" --merge --interval 0 --timeout 0 1 4 > "$TEST_DIR/unstacked.lo
 grep -q 'is not stacked' "$TEST_DIR/unstacked.log" || fail "unstacked chain not explained: $(cat "$TEST_DIR/unstacked.log")"
 [ "$(cat "$STATE/1.state")" = OPEN ] || fail "unstacked chain merged PR #1"
 
+# Merge failures (branch protection, GitHub errors) stop with resume commands, not a raw error.
+if MERGE_CHAIN_FAIL_MERGE=1 bash "$SCRIPT" --merge --interval 0 --timeout 0 1 2 3 > "$TEST_DIR/merge-fail.log" 2>&1; then
+  fail "failed merge did not stop the chain"
+fi
+grep -q 'merging #1 failed' "$TEST_DIR/merge-fail.log" || fail "merge failure not reported: $(cat "$TEST_DIR/merge-fail.log")"
+grep -q 'git rebase --onto origin/main' "$TEST_DIR/merge-fail.log" || fail "merge failure printed no resume commands"
+[ "$(cat "$STATE/1.state")" = OPEN ] || fail "PR #1 marked merged after a failed merge"
+
+# Run from a checkout of a stack branch that has an unpushed local commit: the script must not
+# touch local branches (they are shared with the temporary worktree).
+git -C "$WORK" checkout -q b
+printf 'local\n' > "$WORK/local.txt" && git -C "$WORK" add local.txt && git -C "$WORK" commit -qm "local only"
+LOCAL_B="$(git -C "$WORK" rev-parse b)"
+
 # A conflict on the last PR stops before merging it and prints how to finish.
 printf 'DIRTY' > "$STATE/3.merge"
-if bash "$SCRIPT" --merge --interval 0 --timeout 0 1 2 3 > "$TEST_DIR/dirty.log" 2>&1; then fail "conflicting PR did not stop the chain"; fi
+if (cd "$WORK" && bash "$SCRIPT" --merge --interval 0 --timeout 0 1 2 3) > "$TEST_DIR/dirty.log" 2>&1; then fail "conflicting PR did not stop the chain"; fi
+[ "$(git -C "$WORK" rev-parse b)" = "$LOCAL_B" ] || fail "local branch b was reset by the script"
+[ "$(git -C "$WORK" branch --show-current)" = b ] || fail "caller checkout switched branches"
+git -C "$WORK" checkout -q main
 grep -q 'has conflicts' "$TEST_DIR/dirty.log" || fail "conflict not reported: $(cat "$TEST_DIR/dirty.log")"
 for n in 1 2; do
   [ "$(cat "$STATE/$n.state")" = MERGED ] || fail "PR #$n was not merged before the conflict: $(cat "$TEST_DIR/dirty.log")"
