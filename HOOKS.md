@@ -13,7 +13,7 @@ The shared implementation is `hooks/review-commit.sh`.
 | Claude Code | `hooks/claude-hooks.json`, selected by the Claude manifest | Plain review context with Claude's asynchronous re-wake behavior |
 | Codex | `hooks/hooks.json`, discovered by the Codex plugin | Synchronous JSON containing `hookSpecificOutput.additionalContext` |
 
-Both registrations use `PostToolUse` for commit review and `Stop` for completion alerts. Claude uses asynchronous re-wake behavior for commit review; Codex runs that path synchronously for compatibility with supported Codex clients. The commit script parses the hook payload and exits without output unless the executed command contains `git commit` or `git push`.
+Both registrations use `PreToolUse` for the [safe `rm` guard](#safe-rm-guard), `PostToolUse` for commit review, and `Stop` for completion alerts. Claude uses asynchronous re-wake behavior for commit review; Codex runs that path synchronously for compatibility with supported Codex clients. The commit script parses the hook payload and exits without output unless the executed command contains `git commit` or `git push`.
 
 ## Enable it
 
@@ -81,6 +81,33 @@ Run the repository's automated hook checks with:
 
 ```bash
 bash scripts/test-review-hook.sh
+```
+
+## Safe `rm` guard
+
+`hooks/safe-rm.py` is a `PreToolUse` hook on Bash, registered in both `hooks/claude-hooks.json` and
+`hooks/hooks.json`. Unlike commit review, it is **on by default**. It blocks an `rm` command when a
+path argument expands a shell variable without a guard, because an empty or unset variable turns
+`rm -rf $DIR/*` into `rm -rf /*`.
+
+| Command | Result |
+| --- | --- |
+| `rm -rf $D/*`, `rm $X`, `rm -rf "$D"/build`, `rm ${F:-}` | Blocked, with the guarded form suggested |
+| `rm -rf "${D:?}"/*`, `rm -rf build/`, `rm /tmp/x.$$` | Allowed |
+| `git rm $F`, `echo rm $X`, `rm` text inside a heredoc body or comment | Allowed (not an `rm` invocation) |
+
+The block exits `2` with the reason on stderr, which both Claude Code and Codex return to the
+model. Fix the command with `"${VAR:?}"`, which makes the shell abort when `VAR` is empty or unset,
+or with a literal path. Malformed hook input exits `1`, a non-blocking hook error.
+
+Opt out per project with `safe-rm: false` in `.git-workflow/git-workflow.local.md` (the legacy
+`.claude/git-workflow.local.md` is also read), or per session with `GIT_WORKFLOW_SAFE_RM=off`.
+
+If you register hooks yourself instead of through the plugin, add the same command with an absolute
+path under `PreToolUse` with matcher `Bash`. Test it with:
+
+```bash
+bash scripts/test-safe-rm-hook.sh
 ```
 
 ## Troubleshooting

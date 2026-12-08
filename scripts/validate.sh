@@ -41,6 +41,10 @@ codex_hooks = json.loads(Path("hooks/hooks.json").read_text())["hooks"]["PostToo
 assert any(entry.get("matcher") == "Bash" and all("async" not in hook and "--host codex" in hook["command"] for hook in entry.get("hooks", [])) for entry in codex_hooks)
 claude_hooks = json.loads(Path("hooks/claude-hooks.json").read_text())["hooks"]["PostToolUse"]
 assert all(hook.get("asyncRewake") is True and "--host claude" in hook["command"] for entry in claude_hooks for hook in entry["hooks"])
+for path in ("hooks/hooks.json", "hooks/claude-hooks.json"):
+    pre = json.loads(Path(path).read_text())["hooks"]["PreToolUse"]
+    guards = [hook["command"] for entry in pre if entry.get("matcher") == "Bash" for hook in entry["hooks"]]
+    assert len(guards) == 1 and guards[0].startswith("python3 ") and "hooks/safe-rm.py" in guards[0], path
 for path, host in (("hooks/hooks.json", "codex"), ("hooks/claude-hooks.json", "claude")):
     stop = json.loads(Path(path).read_text())["hooks"]["Stop"]
     commands = [hook["command"] for entry in stop for hook in entry["hooks"]]
@@ -336,7 +340,7 @@ then ok "review-remediation safety and compatibility assertions"
 else err "review-remediation safety or compatibility assertions failed"
 fi
 
-for script in hooks/review-commit.sh scripts/review-watch.sh scripts/review-event.sh scripts/notify.sh scripts/test-notifications.sh scripts/test-review-watch.sh scripts/test-review-event.sh scripts/test-self-contained-html.sh scripts/test-review-hook.sh scripts/test-runtime-state.sh scripts/test-sync-project.sh scripts/test-skill-resource-paths.sh scripts/test-generate-codex-agents.sh scripts/sync-agent-skills.sh scripts/test-sync-agent-skills.sh skills/notifications/scripts/activity-watch.sh skills/notifications/scripts/notification-tools.sh skills/notifications/scripts/notify.sh skills/review-watch/scripts/review-watch.sh skills/review-watch/scripts/notify.sh skills/review-watch/scripts/review-watch-tools.sh skills/review/scripts/review-event.sh scripts/test-agent-review-policy.sh; do
+for script in hooks/review-commit.sh scripts/review-watch.sh scripts/review-event.sh scripts/notify.sh scripts/test-notifications.sh scripts/test-review-watch.sh scripts/test-review-event.sh scripts/test-self-contained-html.sh scripts/test-review-hook.sh scripts/test-runtime-state.sh scripts/test-sync-project.sh scripts/test-skill-resource-paths.sh scripts/test-generate-codex-agents.sh scripts/sync-agent-skills.sh scripts/test-sync-agent-skills.sh skills/notifications/scripts/activity-watch.sh skills/notifications/scripts/notification-tools.sh skills/notifications/scripts/notify.sh skills/review-watch/scripts/review-watch.sh skills/review-watch/scripts/notify.sh skills/review-watch/scripts/review-watch-tools.sh skills/review/scripts/review-event.sh scripts/test-agent-review-policy.sh scripts/test-safe-rm-hook.sh; do
   if bash -n "$script"; then ok "$script syntax"; else err "$script syntax"; fi
 done
 
@@ -356,6 +360,7 @@ if bash scripts/test-skill-resource-paths.sh >/dev/null; then ok "skill-local re
 if bash scripts/test-generate-codex-agents.sh >/dev/null; then ok "Codex agent generator safety"; else err "Codex agent generator safety"; fi
 if bash scripts/test-sync-agent-skills.sh >/dev/null; then ok "user-wide skill sync"; else err "user-wide skill sync"; fi
 if bash scripts/test-agent-review-policy.sh >/dev/null; then ok "agent review fallback policy"; else err "agent review fallback policy"; fi
+if bash scripts/test-safe-rm-hook.sh >/dev/null; then ok "safe-rm PreToolUse guard"; else err "safe-rm PreToolUse guard"; fi
 if python3 scripts/test-codex-plugin-validator.py >/dev/null; then ok "Codex manifest negative fixtures"; else err "Codex manifest negative fixtures"; fi
 if python3 scripts/test-claude-usage.py >/dev/null; then ok "Claude usage controls"; else err "Claude usage controls"; fi
 

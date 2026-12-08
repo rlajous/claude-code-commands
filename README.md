@@ -15,6 +15,7 @@ An agent-neutral package of 21 skills, eight specialized agents, and opt-in hook
 - Canonical runtime-neutral configuration and state in `.git-workflow/`
 - Backward-compatible reads from legacy `.claude/` state
 - An opt-in review hook for new commits and pushes, with host-specific delivery
+- A safe `rm` guard (`PreToolUse`) that blocks `rm` with an unguarded variable in its path and suggests `"${VAR:?}"`
 - Opt-in local alerts for main-agent completion and new reviews on your pull requests
 
 ## Install for Claude Code
@@ -205,6 +206,10 @@ review-on-commit: true
 ```
 
 Claude registers `hooks/claude-hooks.json`; Codex discovers `hooks/hooks.json`. Both invoke the same script. It reacts only to `git commit` and `git push`, suppresses duplicate SHAs, and returns host-appropriate output. See [HOOKS.md](HOOKS.md).
+
+## Safe `rm` guard
+
+On by default. A `PreToolUse` hook blocks `rm` when a path argument expands an unguarded variable (`rm -rf $D/*`, `rm $X`) and suggests `"${VAR:?}"` or a literal path. Opt out with `safe-rm: false` in `.git-workflow/git-workflow.local.md`. See [HOOKS.md](HOOKS.md#safe-rm-guard).
 
 ## Updating safely
 

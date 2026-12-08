@@ -9,6 +9,10 @@
   linked for Claude Code and Codex without a plugin prefix, skills created in `~/.claude/skills` or
   `$CODEX_HOME/skills` are adopted into the store, and claude.ai synced skills are shared with
   non-Claude agents.
+- Add the `hooks/safe-rm.py` `PreToolUse` guard for Claude Code and Codex. It blocks `rm` when a
+  path argument expands an unguarded variable (`rm -rf $D/*`, `rm $X`) and suggests `"${VAR:?}"` or
+  a literal path, without flagging literal paths, `"${VAR:?}"`, heredoc bodies, or `git rm`. Opt out
+  with `safe-rm: false` in `.git-workflow/git-workflow.local.md`.
 
 ### Changed
 

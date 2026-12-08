@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Behavior tests for hooks/safe-rm.py: blocks rm with unguarded variables, allows literal paths
+# and "${VAR:?}", and never blocks on text that only looks like an rm command.
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+HOOK="$ROOT_DIR/hooks/safe-rm.py"
+TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "${TEST_DIR:?}"' EXIT
+
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
+
+payload() {
+  COMMAND_VALUE="$1" CWD_VALUE="${2:-$TEST_DIR}" python3 -c '
+import json, os
+print(json.dumps({"cwd": os.environ["CWD_VALUE"], "tool_name": "Bash",
+                  "tool_input": {"command": os.environ["COMMAND_VALUE"]}}))'
+}
+
+# run_hook <command> [cwd]: sets STATUS and STDERR.
+run_hook() {
+  set +e
+  STDERR="$(payload "$1" "${2:-$TEST_DIR}" | python3 "$HOOK" 2>&1 >/dev/null)"
+  STATUS=$?
+  set -e
+}
+
+expect_block() {
+  run_hook "$1"
+  [ "$STATUS" -eq 2 ] || fail "expected block (exit 2), got $STATUS for: $1"
+  printf '%s' "$STDERR" | grep -qF ':?}' || fail "block message lacks a \${VAR:?} suggestion for: $1"
+}
+
+expect_allow() {
+  run_hook "$1"
+  [ "$STATUS" -eq 0 ] || fail "expected allow (exit 0), got $STATUS for: $1 ($STDERR)"
+}
+
+# Positive cases: unguarded variables in rm paths.
+expect_block 'rm -rf $D/*'
+expect_block 'rm $X'
+expect_block 'rm -rf "$D"/build'
+expect_block 'rm -rf "${D}/build"'
+expect_block 'rm -f ${FILE:-}'
+expect_block 'cd /tmp && rm -rf $WORK'
+expect_block 'mkdir -p out; rm -r out/$NAME'
+expect_block 'sudo rm -rf $PREFIX/lib'
+expect_block 'env FOO=1 rm $TARGET'
+expect_block 'LC_ALL=C rm -- $X'
+expect_block '/bin/rm -rf $D'
+expect_block 'true || rm -rf $D'
+expect_block 'ls | xargs echo; rm $1'
+expect_block $'echo start\nrm -rf $BUILD_DIR'
+
+# The message shows the guarded form.
+run_hook 'rm -rf $D/*'
+printf '%s' "$STDERR" | grep -qF '"${D:?}"/*' || fail "suggestion for \$D/* is not \"\${D:?}\"/*: $STDERR"
+
+# Negative cases: literal paths, guarded variables, and look-alikes.
+expect_allow 'rm -rf build/'
+expect_allow 'rm -f /tmp/report.txt ./a b'
+expect_allow 'rm -rf "${D:?}"/*'
+expect_allow 'rm -rf "${D:?missing}/build"'
+expect_allow 'rm -rf ${D:?}'
+expect_allow 'rm -rf "${TEST_DIR:?}"'
+expect_allow "rm -f '\$NOT_EXPANDED'"
+expect_allow 'rm -f \$LITERAL'
+expect_allow 'rm -f /tmp/lock.$$'
+expect_allow 'git rm --cached $FILE'
+expect_allow 'echo rm $X'
+expect_allow 'printf "%s" "rm -rf $D"'
+expect_allow 'npm run format'
+expect_allow 'rm -rf node_modules # cleanup $X'
+expect_allow 'grep -r "rm \$X" docs/'
+expect_allow $'cat > script.sh <<\'EOF\'\nrm -rf $D/*\nEOF\nchmod +x script.sh'
+expect_allow $'cat <<-EOF > x\n\trm $X\n\tEOF'
+expect_allow 'rm -rf "$(mktemp -d)"'
+expect_allow 'firmware --check $X'
+
+# Opt-out: project file and environment variable.
+mkdir -p "$TEST_DIR/opted/.git-workflow"
+printf 'safe-rm: false\n' > "$TEST_DIR/opted/.git-workflow/git-workflow.local.md"
+run_hook 'rm -rf $D/*' "$TEST_DIR/opted"
+[ "$STATUS" -eq 0 ] || fail "project opt-out was ignored"
+set +e
+payload 'rm -rf $D/*' | GIT_WORKFLOW_SAFE_RM=off python3 "$HOOK" >/dev/null 2>&1
+STATUS=$?
+set -e
+[ "$STATUS" -eq 0 ] || fail "GIT_WORKFLOW_SAFE_RM=off was ignored"
+
+# Malformed input is a non-blocking error, not a silent pass or a block.
+set +e
+printf '{not-json' | python3 "$HOOK" >/dev/null 2>&1
+STATUS=$?
+set -e
+[ "$STATUS" -eq 1 ] || fail "malformed input exited $STATUS instead of 1"
+
+printf 'ok: safe-rm hook blocks unguarded rm variables and allows guarded or literal paths\n'
