@@ -340,7 +340,7 @@ then ok "review-remediation safety and compatibility assertions"
 else err "review-remediation safety or compatibility assertions failed"
 fi
 
-for script in hooks/review-commit.sh scripts/review-watch.sh scripts/review-event.sh scripts/notify.sh scripts/test-notifications.sh scripts/test-review-watch.sh scripts/test-review-event.sh scripts/test-self-contained-html.sh scripts/test-review-hook.sh scripts/test-runtime-state.sh scripts/test-sync-project.sh scripts/test-skill-resource-paths.sh scripts/test-generate-codex-agents.sh scripts/sync-agent-skills.sh scripts/test-sync-agent-skills.sh skills/notifications/scripts/activity-watch.sh skills/notifications/scripts/notification-tools.sh skills/notifications/scripts/notify.sh skills/review-watch/scripts/review-watch.sh skills/review-watch/scripts/notify.sh skills/review-watch/scripts/review-watch-tools.sh skills/review/scripts/review-event.sh scripts/test-agent-review-policy.sh scripts/test-safe-rm-hook.sh; do
+for script in hooks/review-commit.sh scripts/review-watch.sh scripts/review-event.sh scripts/notify.sh scripts/test-notifications.sh scripts/test-review-watch.sh scripts/test-review-event.sh scripts/test-self-contained-html.sh scripts/test-review-hook.sh scripts/test-runtime-state.sh scripts/test-sync-project.sh scripts/test-skill-resource-paths.sh scripts/test-generate-codex-agents.sh scripts/sync-agent-skills.sh scripts/test-sync-agent-skills.sh skills/notifications/scripts/activity-watch.sh skills/notifications/scripts/notification-tools.sh skills/notifications/scripts/notify.sh skills/review-watch/scripts/review-watch.sh skills/review-watch/scripts/notify.sh skills/review-watch/scripts/review-watch-tools.sh skills/review/scripts/review-event.sh scripts/test-agent-review-policy.sh scripts/test-safe-rm-hook.sh scripts/test-migration-numbers.sh scripts/check-migration-numbers.sh; do
   if bash -n "$script"; then ok "$script syntax"; else err "$script syntax"; fi
 done
 
@@ -361,6 +361,7 @@ if bash scripts/test-generate-codex-agents.sh >/dev/null; then ok "Codex agent g
 if bash scripts/test-sync-agent-skills.sh >/dev/null; then ok "user-wide skill sync"; else err "user-wide skill sync"; fi
 if bash scripts/test-agent-review-policy.sh >/dev/null; then ok "agent review fallback policy"; else err "agent review fallback policy"; fi
 if bash scripts/test-safe-rm-hook.sh >/dev/null; then ok "safe-rm PreToolUse guard"; else err "safe-rm PreToolUse guard"; fi
+if bash scripts/test-migration-numbers.sh >/dev/null; then ok "migration number collision check"; else err "migration number collision check"; fi
 if python3 scripts/test-codex-plugin-validator.py >/dev/null; then ok "Codex manifest negative fixtures"; else err "Codex manifest negative fixtures"; fi
 if python3 scripts/test-claude-usage.py >/dev/null; then ok "Claude usage controls"; else err "Claude usage controls"; fi
 

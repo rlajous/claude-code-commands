@@ -215,6 +215,14 @@ If CodeRabbit (or another bot reviewer) does not review the PR, the review is no
 A self-review of the diff does not count, and the PR gets a note that agents reviewed it. See
 [agent review policy](skills/review/references/agent-review-policy.md).
 
+### Migration numbers in parallel PRs
+
+When several branches add database migrations at once, set `migrations.glob` in
+`.git-workflow/config.yaml`. `/commit` checks staged migrations and `/finish` checks the branch
+against the base and every other open PR, then suggests the next free number. Run it by hand with
+`bash scripts/check-migration-numbers.sh --base origin/main`. See
+[Configuration](CONFIGURATION.md#migrations).
+
 ### Review Automation Flow
 
 Use Review Watch when you want a lightweight daemon to detect review requests and the active host

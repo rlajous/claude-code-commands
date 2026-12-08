@@ -123,6 +123,11 @@ Commits:
   ghi9012 [Fix] Add unit tests (PROJ-1234)
 ```
 
+### Check Migration Numbers (If Configured)
+
+When `migrations.glob` is set, run the check in `{SKILL_DIR}/references/migration-numbers.md`
+before pushing: exit `1` is a collision to renumber with the user's confirmation, exit `2` is never a pass.
+
 ## Step 4: Gather PR Information
 
 Ask the user for additional context (use the active host user-input mechanism):
