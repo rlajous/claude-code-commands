@@ -109,12 +109,67 @@ expect_allow 'rm x > $OUT'
 expect_allow 'rm -f x 2>&1 >$OUT'
 expect_allow 'ssh host ls'
 
+# Obfuscated rm forms.
+expect_block '\rm $X'
+expect_block '"rm" -rf $X'
+expect_block 'command rm $X'
+expect_block $'rm -rf \\\n  $D/*'
+expect_block 'ls | xargs -I{} rm $D/{}'
+
+# Malformed shell never crashes the lexer: the guard answers 0 or 2, never a traceback.
+for broken in 'rm $X "unterminated' "rm \$X 'unterminated" 'rm $X $(unterminated' 'rm ${X' 'rm $X `unterminated' $'cat <<EOF\nrm $X'; do
+  run_hook "$broken"
+  case "$STATUS" in 0|2) ;; *) fail "malformed shell exited $STATUS: $broken" ;; esac
+  printf '%s' "$STDERR" | grep -q Traceback && fail "traceback for: $broken"
+done
+
+# A guarded rm a few levels deep is still allowed (the depth cap only blocks real nesting).
+expect_allow 'bash -c "bash -c \"eval rm -rf \\\"\${D:?}\\\"/x\""'
+
 # Code nested deeper than the guard scans is blocked, not skipped.
 DEEP='rm -rf $D'
 for _ in 1 2 3 4 5 6 7; do DEEP="eval $(printf '%q' "$DEEP")"; done
 run_hook "$DEEP"
 [ "$STATUS" -eq 2 ] || fail "deeply nested rm was allowed ($STATUS): $DEEP"
 expect_allow 'echo $(date) && rm -rf build'
+
+# A local settings file without `safe-rm: false` keeps the guard on.
+mkdir -p "$TEST_DIR/other/.git-workflow" "$TEST_DIR/legacy/.claude"
+printf 'review-on-commit: true\nsafe-rm: true\n' > "$TEST_DIR/other/.git-workflow/git-workflow.local.md"
+run_hook 'rm -rf $D/*' "$TEST_DIR/other"
+[ "$STATUS" -eq 2 ] || fail "settings file without safe-rm: false disabled the guard"
+printf 'safe-rm: false\n' > "$TEST_DIR/legacy/.claude/git-workflow.local.md"
+run_hook 'rm -rf $D/*' "$TEST_DIR/legacy"
+[ "$STATUS" -eq 0 ] || fail "legacy opt-out was ignored"
+
+# Payload shapes: wrong types are non-blocking errors (1); no command is allowed (0).
+for bad in '[]' '{"tool_input": "rm $X"}' '{"tool_input": {"command": ["rm", "$X"]}}'; do
+  set +e
+  printf '%s' "$bad" | python3 "$HOOK" >/dev/null 2>&1
+  STATUS=$?
+  set -e
+  [ "$STATUS" -eq 1 ] || fail "payload $bad exited $STATUS instead of 1"
+done
+set +e
+printf '%s' '{"tool_name": "Bash"}' | python3 "$HOOK" >/dev/null 2>&1
+STATUS=$?
+set -e
+[ "$STATUS" -eq 0 ] || fail "payload without a command exited $STATUS"
+
+# An internal analysis error fails closed (exit 2), so a crash never allows an rm.
+set +e
+payload 'rm -rf $D' | HOOK_PATH="$HOOK" python3 -c '
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("safe_rm", os.environ["HOOK_PATH"])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+def broken(*_args, **_kwargs):
+    raise RuntimeError("simulated")
+module.find_violations = broken
+sys.exit(module.main())' >/dev/null 2>&1
+STATUS=$?
+set -e
+[ "$STATUS" -eq 2 ] || fail "internal error exited $STATUS instead of failing closed"
 
 # Opt-out: project file and environment variable.
 mkdir -p "$TEST_DIR/opted/.git-workflow"
