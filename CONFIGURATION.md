@@ -242,11 +242,14 @@ migrations:
 | Key | Default | Description |
 | --- | --- | --- |
 | `migrations.glob` | none (check disabled) | Glob or list of globs, relative to the repository root |
-| `migrations.numberPattern` | `^(\d+)` | Regex on the file name; group 1 is the number (`0042` and `42` are the same number) |
+| `migrations.numberPattern` | `^(\d+)` | Regex on the file name, or on its directory name for Prisma-style `20240101_init/migration.sql`; the digits in group 1 are the number (`0042` and `42` are the same number) |
 | `migrations.enabled` | `true` | Set `false` to disable without removing the glob |
 
-Exit codes: `0` no collision or nothing to check, `1` collision, `2` configuration or Git error.
-Without `gh`, the open-PR part is skipped with a warning.
+Numbers are compared per directory, so per-app folders (Django, Rails engines) keep separate
+counters. A file in another PR at the same path as one this branch adds is treated as a stacked PR,
+not a collision. Exit codes: `0` no collision or nothing to check, `1` collision, `2` configuration,
+Git, or unexpected error. Without `gh`, the open-PR part is skipped with a warning; GitHub's limits
+(200 open PRs, 100 files per PR) are reported when reached.
 
 ### Issue Tracker
 
