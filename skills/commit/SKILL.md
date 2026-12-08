@@ -192,6 +192,22 @@ Without ticket: [Fix] Update dependencies
 With ticket: [Fix] Update dependencies (PROJ-1234)
 ```
 
+### Check Migration Numbers (If Configured)
+
+When `.git-workflow/config.yaml` sets `migrations.glob` and the staged files add a matching
+migration, check that its number is free on the base branch and in other open PRs:
+
+```bash
+python3 "{SKILL_DIR}/../finish/scripts/check-migration-numbers.py" --staged --base "origin/{target_branch}"
+```
+
+`{target_branch}` is `pullRequests.targetBranch` from config (default `staging`; `main` for
+repositories without a development branch).
+
+Exit `1` means a collision: show the clashing files and the suggested next free number, and ask
+whether to renumber before committing. A missing `gh` only skips the open-PR part with a warning.
+With no `migrations.glob` the script prints "nothing to check" and exits `0`.
+
 ## Step 6: Commit Changes
 
 ### Create Commit

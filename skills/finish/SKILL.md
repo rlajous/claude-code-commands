@@ -123,6 +123,20 @@ Commits:
   ghi9012 [Fix] Add unit tests (PROJ-1234)
 ```
 
+### Check Migration Numbers (If Configured)
+
+When `migrations.glob` is set, compare new migrations with `${TARGET_BRANCH}` and every open PR:
+
+```bash
+git fetch origin "${TARGET_BRANCH}"
+python3 "{SKILL_DIR}/scripts/check-migration-numbers.py" --base "origin/${TARGET_BRANCH}"
+```
+
+Exit `0`: continue. Exit `1`: collision with the base or an open PR; show the clashes and the
+suggested next free number, renumber with the user's confirmation, and commit before pushing.
+Exit `2`: bad config or missing base ref; report it, never treat it as a pass. Without `gh`, only
+the base is checked (with a warning). Mention any renumbering in the PR description.
+
 ## Step 4: Gather PR Information
 
 Ask the user for additional context (use the active host user-input mechanism):

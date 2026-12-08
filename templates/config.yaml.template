@@ -93,6 +93,19 @@ pullRequests:
   # template: ".github/PULL_REQUEST_TEMPLATE.md"
 
 # ==============================================================================
+# MIGRATION NUMBERS
+# ==============================================================================
+# /commit and /finish warn when a new numbered migration reuses a number already on
+# the base branch or in another open PR, and suggest the next free number.
+# Leave glob empty to disable.
+migrations:
+  # Glob (or list of globs) of numbered migration files, relative to the repo root
+  # Examples: "db/migrations/*.sql", ["supabase/migrations/*.sql", "src/migrations/*.ts"]
+  glob: ""
+  # Regex applied to the file name; capture group 1 is the number
+  numberPattern: '^(\d+)_'
+
+# ==============================================================================
 # ISSUE TRACKER INTEGRATION
 # ==============================================================================
 # Authentication is handled by MCP servers (recommended) which manage OAuth/tokens

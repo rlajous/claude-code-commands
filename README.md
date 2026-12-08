@@ -16,6 +16,7 @@ An agent-neutral package of 21 skills, eight specialized agents, and opt-in hook
 - Backward-compatible reads from legacy `.claude/` state
 - An opt-in review hook for new commits and pushes, with host-specific delivery
 - A safe `rm` guard (`PreToolUse`) that blocks `rm` with an unguarded variable in its path and suggests `"${VAR:?}"`
+- A migration number check in `/commit` and `/finish` that catches the same number in parallel PRs
 - Opt-in local alerts for main-agent completion and new reviews on your pull requests
 
 ## Install for Claude Code

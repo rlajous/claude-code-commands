@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Behavior tests for the migration number collision check (base branch, open PRs, staged mode).
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+CHECK="$ROOT_DIR/scripts/check-migration-numbers.sh"
+TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "${TEST_DIR:?}"' EXIT
+
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
+
+REPO="$TEST_DIR/repo"
+FAKE_BIN="$TEST_DIR/bin"
+mkdir -p "$REPO/db/migrations" "$FAKE_BIN"
+
+# Fake gh: prints $GH_FIXTURE, or fails when GH_FAIL=1.
+cat > "$FAKE_BIN/gh" <<'GH'
+#!/usr/bin/env bash
+[ "${GH_FAIL:-0}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
+printf '%s' "${GH_FIXTURE:-[]}"
+GH
+chmod +x "$FAKE_BIN/gh"
+export PATH="$FAKE_BIN:$PATH"
+
+git -C "$REPO" init -q -b main
+git -C "$REPO" config user.name "Git Workflow Test"
+git -C "$REPO" config user.email "git-workflow@example.invalid"
+touch "$REPO/db/migrations/0001_init.sql" "$REPO/db/migrations/0002_users.sql" "$REPO/README.md"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm base
+git -C "$REPO" checkout -q -b feature
+
+# run_check [args...]: sets STATUS and OUTPUT (stdout + stderr).
+run_check() {
+  set +e
+  OUTPUT="$(cd "$REPO" && bash "$CHECK" --base main "$@" 2>&1)"
+  STATUS=$?
+  set -e
+}
+
+# No configuration: no-op.
+touch "$REPO/db/migrations/0002_dup.sql"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm dup
+run_check
+[ "$STATUS" -eq 0 ] || fail "unconfigured check exited $STATUS"
+printf '%s' "$OUTPUT" | grep -q "nothing to check" || fail "unconfigured check did not say so"
+
+mkdir -p "$REPO/.git-workflow"
+cat > "$REPO/.git-workflow/config.yaml" <<'YAML'
+migrations:
+  glob: "db/migrations/*.sql"   # numbered SQL files
+  numberPattern: "^(\\d+)_"
+YAML
+
+# Collision with the base branch, with a zero-padded suggestion.
+run_check --no-prs
+[ "$STATUS" -eq 1 ] || fail "base collision exited $STATUS: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "COLLISION: db/migrations/0002_dup.sql" || fail "base collision not reported: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "main: db/migrations/0002_users.sql" || fail "colliding base file not named: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "next free number: 0003" || fail "wrong suggestion: $OUTPUT"
+
+# Free number with no open PRs.
+git -C "$REPO" mv db/migrations/0002_dup.sql db/migrations/0003_orders.sql
+git -C "$REPO" commit -qm renumber
+GH_FIXTURE='[]' run_check
+[ "$STATUS" -eq 0 ] || fail "free number exited $STATUS: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "ok: db/migrations/0003_orders.sql" || fail "free number not confirmed: $OUTPUT"
+
+# Collision with another open PR; this branch's own PR is ignored.
+export GH_FIXTURE='[
+ {"number": 41, "headRefName": "feature", "files": [{"path": "db/migrations/0003_orders.sql"}]},
+ {"number": 42, "headRefName": "other", "files": [{"path": "db/migrations/0003_payments.sql"}, {"path": "src/app.ts"}]},
+ {"number": 43, "headRefName": "third", "files": [{"path": "db/migrations/0004_audit.sql"}]}
+]'
+run_check
+[ "$STATUS" -eq 1 ] || fail "PR collision exited $STATUS: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "PR #42 (other): db/migrations/0003_payments.sql" || fail "colliding PR not named: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "PR #41" && fail "own PR reported as a collision: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "next free number: 0005" || fail "suggestion ignores other PRs: $OUTPUT"
+
+# gh failure degrades to a base-only check with a warning.
+GH_FAIL=1 run_check
+[ "$STATUS" -eq 0 ] || fail "gh failure changed the result: $STATUS $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "warning: gh pr list failed" || fail "gh failure not warned: $OUTPUT"
+unset GH_FIXTURE
+
+# Staged mode checks only staged additions; list-style glob from config.
+cat > "$REPO/.git-workflow/config.yaml" <<'YAML'
+migrations:
+  glob:
+    - "db/migrations/*.sql"
+    - "prisma/migrations/*/migration.sql"
+  numberPattern: '^(\d+)_'
+YAML
+touch "$REPO/db/migrations/0001_again.sql"
+git -C "$REPO" add db/migrations/0001_again.sql
+run_check --staged --no-prs
+[ "$STATUS" -eq 1 ] || fail "staged collision exited $STATUS: $OUTPUT"
+printf '%s' "$OUTPUT" | grep -q "COLLISION: db/migrations/0001_again.sql" || fail "staged collision not reported: $OUTPUT"
+git -C "$REPO" reset -q db/migrations/0001_again.sql
+rm -f "$REPO/db/migrations/0001_again.sql"
+
+# Errors: invalid regex and missing base exit 2.
+run_check --pattern '([' --no-prs
+[ "$STATUS" -eq 2 ] || fail "invalid pattern exited $STATUS"
+set +e
+(cd "$REPO" && bash "$CHECK" --base no-such-branch --no-prs >/dev/null 2>&1)
+STATUS=$?
+set -e
+[ "$STATUS" -eq 2 ] || fail "missing base exited $STATUS"
+
+printf 'ok: migration number check covers base, open PRs, staged files, and failures\n'

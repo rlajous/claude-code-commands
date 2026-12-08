@@ -225,6 +225,29 @@ pullRequests:
     - feature
 ```
 
+### Migrations
+
+Detects numbered migrations that collide across parallel branches. `/commit` (staged files) and
+`/finish` (the whole branch) run `skills/finish/scripts/check-migration-numbers.py`
+(root wrapper: `scripts/check-migration-numbers.sh`), which compares the migrations the branch adds
+with the base branch and with the files of every other open PR (`gh pr list --json files`), then
+suggests the next free number, keeping zero padding.
+
+```yaml
+migrations:
+  glob: "db/migrations/*.sql"      # or a list of globs
+  numberPattern: '^(\d+)_'         # regex on the file name; group 1 is the number
+```
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `migrations.glob` | none (check disabled) | Glob or list of globs, relative to the repository root |
+| `migrations.numberPattern` | `^(\d+)` | Regex on the file name; group 1 is the number (`0042` and `42` are the same number) |
+| `migrations.enabled` | `true` | Set `false` to disable without removing the glob |
+
+Exit codes: `0` no collision or nothing to check, `1` collision, `2` configuration or Git error.
+Without `gh`, the open-PR part is skipped with a warning.
+
 ### Issue Tracker
 
 Issue tracker integration uses **MCP servers** for authentication. Configure them in the active host: Claude settings for Claude Code, or Codex MCP configuration for Codex. Authentication does not belong in this shared YAML file.

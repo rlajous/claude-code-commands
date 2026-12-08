@@ -21,6 +21,10 @@
   `/review-watch`, and `/finish` run `pr-reviewer` + `silent-failure-hunter` (+ `pr-test-analyzer`
   when tests change), state that a self-review of the diff does not count, and note in the PR that
   agents reviewed it.
+- Add a migration number collision check for parallel PRs. `/commit` and `/finish` run
+  `check-migration-numbers.py` (root wrapper `scripts/check-migration-numbers.sh`) when
+  `migrations.glob` is configured, compare new numbered migrations with the base branch and every
+  other open PR, and suggest the next free number.
 
 ## 2.8.0
 
