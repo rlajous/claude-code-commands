@@ -86,7 +86,7 @@ stop with the resolved path instead of silently dropping the deterministic check
 
 Collect all Tier-1 findings with file, line, and the rule that fired. Anything at severity `error`/BLOCKING/HIGH is a **blocker**.
 
-**If Tier 1 found blockers → go straight to Step 6 and post REQUEST_CHANGES with those findings. Skip Tier 2** (do not spend the expensive review when there are already known errors to fix). This is the cost gate.
+**If Tier 1 found blockers → go straight to Step 6 and post REQUEST_CHANGES with those findings. Skip Tier 2** (do not spend the expensive review when there are already known errors to fix). This is the cost gate. **Exception:** when no bot reviewer (CodeRabbit or similar) reviewed this head SHA, the agent review is mandatory, so run Tier 2 anyway and post the Tier-1 blockers together with its findings. The head counts as reviewed only after that agent review ran.
 
 ## Step 5: Tier 2 — Full Review Fan-out (only when Tier 1 is clean)
 
@@ -148,7 +148,7 @@ When the PR is clean (`HAS_BLOCKING=false`, whether the posted event is `APPROVE
 
 ## Step 8: Record and Loop
 
-Append `repo#number@headRefOid` to `.git-workflow/.review-watch-reviewed` so this exact head SHA is not reviewed again. Remove the PR from the daemon queue file if you were draining it.
+Append `repo#number@headRefOid` to `.git-workflow/.review-watch-reviewed` so this exact head SHA is not reviewed again. When no bot reviewer reviewed the head, record it only after the mandatory Tier 2 agent review ran; otherwise leave it out so the next run reviews it. Remove the PR from the daemon queue file if you were draining it.
 
 The **loop is head-SHA driven**: when the author pushes a fix, the daemon detects the new head SHA and re-queues the PR; running this skill again reviews only the new SHA. Repeat REQUEST_CHANGES → author fixes → re-review until a round posts APPROVE. Never re-review an unchanged SHA (the ledger prevents it).
 

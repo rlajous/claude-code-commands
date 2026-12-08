@@ -23,7 +23,8 @@ require() {
 # The policy covers every trigger, the agents, the self-review rule, and the PR note.
 for needle in "Rate limit" "Skipped" "Paused" "15 minutes" "Summary only" \
   "pr-reviewer" "silent-failure-hunter" "pr-test-analyzer" \
-  "self-review of the diff does not count" "Reviewed by agents" "BASE_SHA...HEAD_SHA"; do
+  "self-review of the diff does not count" "Reviewed by agents" "BASE_SHA...HEAD_SHA" \
+  "commit: .commit.oid" "re-run the required agents on the new head" "Any other reviewer"; do
   require skills/review/references/agent-review-policy.md "$needle"
 done
 
@@ -37,6 +38,10 @@ for file in skills/review/SKILL.md skills/review-watch/SKILL.md skills/finish/SK
   grep -qiE "self-review (of the diff )?(does not|is not)|is a self-review and does not count" "$ROOT_DIR/$file" \
     || fail "$file does not say that a self-review does not count"
 done
+
+# Review Watch cannot let the Tier 1 cost gate or the ledger skip the mandatory agent review.
+require skills/review-watch/SKILL.md "run Tier 2 anyway"
+require skills/review-watch/SKILL.md "record it only after the mandatory Tier 2 agent review ran"
 
 # User-facing docs point at the policy.
 for file in README.md COMMANDS.md docs/SUBAGENTS.md; do

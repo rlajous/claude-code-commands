@@ -16,13 +16,22 @@ Treat the bot review as **missing** when any of these is true for the current he
 | Silence | No bot review or review comments about 15 minutes after the PR was opened or the head SHA changed |
 | Summary only | Only a walkthrough/summary comment with no review findings or explicit "no issues" verdict |
 
-A summary-only comment is not a review. Check with:
+A summary-only comment is not a review. A review of an older commit is not a review of the current
+head. Check which commit each bot review covers, what it said, and the inline comments on the head:
 
 ```bash
-gh pr view {PR} --json reviews,comments,headRefOid \
-  --jq '{head: .headRefOid, reviews: [.reviews[] | {author: .author.login, state, submittedAt}],
-         comments: [.comments[] | {author: .author.login, createdAt, body: (.body | .[0:200])}]}'
+gh pr view {PR} --json headRefOid,reviews,comments \
+  --jq '{head: .headRefOid,
+         reviews: [.reviews[] | {author: .author.login, state, commit: .commit.oid, submittedAt,
+                                 body: (.body | .[0:300])}],
+         comments: [.comments[] | {author: .author.login, createdAt, body: (.body | .[0:300])}]}'
+gh api "repos/{owner}/{repo}/pulls/{PR}/comments" \
+  --jq '[.[] | {author: .user.login, commit: .commit_id, path, line, body: (.body | .[0:200])}]'
 ```
+
+The bot reviewed the head only when a bot review's `commit` equals `head` and it has findings or an
+explicit verdict. Rate-limit, skip, and pause notices usually arrive as PR comments; look for them
+in `comments`.
 
 Do not sleep-poll in model turns while waiting for the 15 minutes. Use a shell waiter or come back
 later; if the window already passed, apply the fallback immediately.
@@ -51,8 +60,12 @@ Give each agent the PR number and repository, `baseRefOid` as `BASE_SHA`, `headR
 
 ## After the agents report
 
-1. Fix every real finding (confidence 80 or higher, not a false-positive class from `/review`),
-   commit, and push. Re-run the agents on the new head when the fix is non-trivial.
+1. **PR author, or a reviewer with write access who was asked to fix it:** fix every real finding
+   (confidence 80 or higher, not a false-positive class from `/review`), commit, and push. Then
+   **re-run the required agents on the new head**, however small the fix: a review of the previous
+   head does not cover the new one. Repeat until a run on the current head has no real findings.
+   **Any other reviewer** (for example `/review-watch` on someone else's PR): post the findings as
+   the review and re-run the agents when the author pushes a new head.
 2. Note in the PR that agents did the review, for example as a PR comment:
 
    ```markdown
