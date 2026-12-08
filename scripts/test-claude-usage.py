@@ -34,11 +34,16 @@ class UsageTests(unittest.TestCase):
         """Catch real wait commands while allowing logs, searches, and quoted examples."""
         for command in ("sleep 60", "sleep 1 && gh pr view 1", "tail -n 20 -f x.log",
                         "watch gh pr view 1", "gh pr checks 1 --watch",
-                        "while true; do sleep 10; done", "/bin/sleep 30"):
+                        "while true; do sleep 10; done", "/bin/sleep 30",
+                        "npm run dev & sleep 5", "cat <<EOF > f\nx\nEOF\nsleep 3",
+                        "(true) & sleep 2"):
             with self.subTest(command=command):
                 self.assertTrue(MODULE.polling_command(command))
         for command in ("echo 'sleep 60'", "tail -n 30 x.log", "rg sleep src",
-                        "python3 script.py", "bash pr-wait.sh 1 org/repo"):
+                        "python3 script.py", "bash pr-wait.sh 1 org/repo",
+                        "cat > poll.sh <<'EOF'\nsleep 5\nwatch x\nEOF\nchmod +x poll.sh",
+                        "cat <<-EOF > f\n\ttail -f x.log\n\tEOF",
+                        "npm run dev &", "sleep 60 &", "(sleep 60; notify-send done) &"):
             with self.subTest(command=command):
                 self.assertFalse(MODULE.polling_command(command))
 
@@ -82,9 +87,10 @@ class UsageTests(unittest.TestCase):
                               "-c", "import time; time.sleep(30)"])
         self.assertEqual(result.returncode, 124)
         for arguments in (["run"], ["run", "--timeout", "0", "--", "true"],
-                          ["run", "--timeout", "nan", "--", "true"],
-                          ["run", "--", "nonexistent-claude-usage-command"]):
+                          ["run", "--timeout", "nan", "--", "true"]):
             self.assertEqual(self.invoke(arguments).returncode, 2)
+        self.assertEqual(self.invoke(["run", "--", "nonexistent-claude-usage-command"]).returncode, 127)
+        self.assertEqual(self.invoke(["run", "--", "/dev/null"]).returncode, 126)
 
     def test_report_deduplicates_and_skips_corrupt_records(self):
         """Streamed copies must not inflate counts, and incomplete live records must not crash."""

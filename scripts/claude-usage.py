@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shlex
 import signal
 import subprocess
@@ -15,23 +16,58 @@ import sys
 import tempfile
 
 
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+
+
+def strip_heredocs(command):
+    """Drop heredoc bodies: their lines are data written to a file or stdin, not commands."""
+    kept, pending = [], []
+    for line in command.split("\n"):
+        if pending:
+            if line.lstrip("\t") == pending[0]:
+                pending.pop(0)
+            continue
+        kept.append(line)
+        pending = [match.group(2) for match in HEREDOC.finditer(line)]
+    return "\n".join(kept)
+
+
+def foreground_segments(command):
+    """Split a command into simple commands, leaving out those sent to the background with &.
+
+    A segment ending in a lone `&`, or inside a `( ... ) &` group, returns at once and is skipped.
+    """
+    lexer = shlex.shlex(strip_heredocs(command), posix=True, punctuation_chars=";&|()\n")
+    lexer.whitespace = " \t\r"
+    lexer.commenters = "#"
+    segments, segment, groups, background = [], [], [], set()
+    closed_group = None
+    for token in lexer:
+        if not (token and set(token) <= set(";&|()\n")):
+            segment.append(token)
+            closed_group = None
+            continue
+        segments.append(segment)
+        segment = []
+        if token == "&":
+            background.add(len(segments) - 1)
+            if closed_group is not None:
+                background.update(range(closed_group, len(segments)))
+        closed_group = None
+        if token == "(":
+            groups.append(len(segments))
+        elif token == ")" and groups:
+            closed_group = groups.pop()
+    segments.append(segment)
+    return [tokens for index, tokens in enumerate(segments) if index not in background]
+
+
 def polling_command(command):
     """Recognize foreground waiting commands without treating quoted prose as code.
 
     This is a conservative convenience check, not a complete shell parser or a security gate.
     """
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
-    lexer.whitespace = " \t\r"
-    lexer.commenters = "#"
-    segments, segment = [], []
-    for token in lexer:
-        if token and set(token) <= set(";&|()\n"):
-            segments.append(segment)
-            segment = []
-        else:
-            segment.append(token)
-    segments.append(segment)
-    for tokens in segments:
+    for tokens in foreground_segments(command):
         while tokens and (tokens[0] in {"do", "then", "command", "exec", "env"}
                           or ("=" in tokens[0] and tokens[0].split("=", 1)[0].isidentifier())):
             tokens = tokens[1:]
@@ -68,7 +104,8 @@ def guard():
                 "permissionDecision": "deny",
                 "permissionDecisionReason": (
                     "claude-usage: foreground wait blocked. Use one background waiter and wait "
-                    "for its completion notification; for PRs use review-process/scripts/pr-wait.sh. "
+                    "for its completion notification (for PRs, e.g. `gh pr checks <n> --watch` "
+                    "with run_in_background). "
                     "Do not retry with repeated sleep/tail/status calls. If no completion notification "
                     "is available, report the pending job and stop until resumed."
                 ),
@@ -115,8 +152,14 @@ def quiet_run(args):
     previous_handler = signal.signal(signal.SIGTERM, interrupt_run)
     try:
         with os.fdopen(descriptor, "wb") as output:
-            process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
-                                       start_new_session=True)
+            try:
+                process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
+                                           start_new_session=True)
+            except (FileNotFoundError, PermissionError) as error:
+                # Match shell conventions: 127 not found, 126 not executable.
+                os.unlink(name)
+                print(f"claude-usage: {error}", file=sys.stderr)
+                return 127 if isinstance(error, FileNotFoundError) else 126
             try:
                 code = process.wait(timeout=args.timeout)
             except subprocess.TimeoutExpired:

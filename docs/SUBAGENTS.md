@@ -63,7 +63,7 @@ launch flags and higher-priority settings may override the lead model or compact
 Inspect `/tasks` and actual session logs to verify effective models. See the official
 [subagent model documentation](https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model).
 
-Use background completion notifications for long commands and the review-process PR waiter for
+Use background completion notifications for long commands and one background PR waiter for
 review/CI status. Keep verbose logs on disk. Near 180k context tokens save a handoff and compact;
 start fresh between unrelated tasks. The auto-compact window is a backstop, not a strict ceiling.
 

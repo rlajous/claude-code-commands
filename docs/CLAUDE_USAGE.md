@@ -5,8 +5,8 @@ discourage foreground waiting. They do not change account limits or promise fixe
 
 ## Commands
 
-From this checkout, use `python3 scripts/claude-usage.py`; on Rodrigo's machine it is also linked
-as `~/.local/bin/claude-usage`.
+From this checkout, use `python3 scripts/claude-usage.py`; you can also link it
+onto your `PATH` (e.g. `~/.local/bin/claude-usage`).
 
 ```bash
 # Store full stdout/stderr privately; return the last 10 lines (at most 2 KiB) on success.
@@ -17,13 +17,14 @@ claude-usage run --timeout 1800 -- run-capped npx jest --maxWorkers=2 path/to/te
 claude-usage report --since 2026-10-22
 ```
 
-`run` executes argv directly, without a shell. Use `bash -lc '...'` explicitly if shell syntax is
+`run` executes argv directly, without a shell. A missing command exits 127 and a non-executable
+one 126, as in a shell. Use `bash -lc '...'` explicitly if shell syntax is
 needed. It prints the log path, exit code, and original byte count, and labels truncated output.
 Always inspect the complete log when the excerpt is insufficient. Logs live under
 `~/.local/state/claude-usage/logs`, with mode 600; they may contain command secrets. Nothing uploads
 them or deletes them automatically. Delete old logs manually when no longer needed.
 Timeout returns 124; cancellation returns 130. Both terminate the isolated process group. Existing
-test worker and run-capped requirements still apply. This wrapper does not background a command;
+test worker caps (and a memory wrapper such as `run-capped`, a local script not shipped here) still apply. This wrapper does not background a command;
 Claude must use the host's background option for long work and wait for completion notification.
 
 `report` defaults to today in UTC, reports the ten busiest projects, and deduplicates messages by
@@ -48,10 +49,12 @@ Register a Claude-only `PreToolUse` command hook for `Bash`:
 
 Merge into existing hooks; do not replace them. The guard denies obvious foreground `sleep`,
 `watch`, `tail -f`/`-F`/`--follow`, and `gh ... --watch`. Calls with `run_in_background: true` are
-untouched. Ordinary commands emit nothing and keep existing permission checks. It never
+untouched, and so are segments sent to the background with `&` (including `( ... ) &`) and the
+bodies of heredocs, which are data, not commands. Ordinary commands emit nothing and keep existing permission checks. It never
 auto-approves or rewrites commands, drops tool output, or logs command arguments.
 
-Use the existing review-process skill's `scripts/pr-wait.sh` for PR/CI waiting. The guard uses
+For PR/CI waiting, run one waiter in the background (`gh pr checks <n> --watch`, or a dedicated
+waiter script such as a review-process skill's `scripts/pr-wait.sh` if you have one). The guard uses
 conservative shell tokenization, not a complete parser: scripts, nested shell strings, other tools,
 and repeated ordinary status commands are outside its coverage. Malformed input reports a short
 stderr diagnostic and allows execution. This is a cost convenience, not a security boundary.

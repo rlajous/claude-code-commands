@@ -53,8 +53,8 @@ conversation forks and agent teams for this policy, because forks can retain the
 Give workers an objective, owned files, relevant paths, constraints, and acceptance checks;
 avoid copying the full conversation or large logs. Return concise findings and verification.
 
-Use background completion notifications for long jobs and the review-process skill's bundled
-scripts/pr-wait.sh for PR status. Never repeatedly invoke sleep, tail, or status tools to check
+Use background completion notifications for long jobs, and one background waiter (such as
+`gh pr checks <n> --watch`) for PR status. Never repeatedly invoke sleep, tail, or status tools to check
 unchanged work. If the host cannot notify on completion, report the pending job and stop until
 resumed. Keep full logs in files. Start fresh between unrelated tasks; near 180k context tokens
 record decisions, checks, and remaining work before compacting at a safe checkpoint.
