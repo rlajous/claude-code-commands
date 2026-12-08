@@ -58,7 +58,7 @@ other keys and existing environment values:
 The force setting requires Claude Code 2.1.257 or later. It covers built-in and named subagents;
 conversation forks and subagent skills with `model: inherit` are exceptions, so do not use them
 for this policy. The two-worker instruction can also be backed by the native spawn limit;
-see [Claude usage controls](CLAUDE_USAGE.md) for settings, exceptions, and local scripts. Explicit
+see [Claude usage controls](https://github.com/rlajous/claude-code-commands/blob/main/docs/CLAUDE_USAGE.md) for settings, exceptions, and local scripts. Explicit
 launch flags and higher-priority settings may override the lead model or compaction default.
 Inspect `/tasks` and actual session logs to verify effective models. See the official
 [subagent model documentation](https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model).
