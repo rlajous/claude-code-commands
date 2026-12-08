@@ -94,4 +94,5 @@ export const specialRoutes = new Map([
   ['docs/examples/change-brief-pr-23.html', '/git-workflow/examples/pr-23/'],
   ['LICENSE', 'https://github.com/rlajous/claude-code-commands/blob/main/LICENSE'],
   ['CLAUDE.md', 'https://github.com/rlajous/claude-code-commands/blob/main/CLAUDE.md'],
+  ['skills/review/references/agent-review-policy.md', 'https://github.com/rlajous/claude-code-commands/blob/main/skills/review/references/agent-review-policy.md'],
 ]);
