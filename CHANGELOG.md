@@ -9,11 +9,6 @@
   `source`, `function`) in sh-shebang scripts, CodeBuild buildspecs, Dockerfile `RUN`, `shell: sh`
   workflow steps, and `sh -c` strings, using `shellcheck -s sh`, then `checkbashisms`, then built-in
   patterns with a degraded-mode warning.
-
-## Unreleased
-
-### Added
-
 - Add `scripts/sync-agent-skills.sh` for a user-wide installation shared by every local agent:
   `~/.agents/skills` becomes the canonical store, this checkout's skills and named agents are
   linked for Claude Code and Codex without a plugin prefix, skills created in `~/.claude/skills` or
