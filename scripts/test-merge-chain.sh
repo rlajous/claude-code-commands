@@ -49,6 +49,9 @@ sub="$2"; n="$3"; shift 3
 branch="$(cat "$S/$n.branch")"
 case "$sub" in
   view)
+    if [ "${MERGE_CHAIN_FAIL_VIEW_AFTER:-}" != "" ] && [ "$(cat "$S/$MERGE_CHAIN_FAIL_VIEW_AFTER.state")" = MERGED ] && [ "$n" != "$MERGE_CHAIN_FAIL_VIEW_AFTER" ]; then
+      echo "API rate limit exceeded" >&2; exit 1
+    fi
     head="$(git --git-dir="$O" rev-parse "refs/heads/$branch")"
     merge="$(cat "$S/$n.merge" 2>/dev/null || printf CLEAN)"
     mergeable=MERGEABLE; [ "$merge" = DIRTY ] && mergeable=CONFLICTING
@@ -102,6 +105,19 @@ fi
 grep -q 'merging #1 failed' "$TEST_DIR/merge-fail.log" || fail "merge failure not reported: $(cat "$TEST_DIR/merge-fail.log")"
 grep -q 'git rebase --onto origin/main' "$TEST_DIR/merge-fail.log" || fail "merge failure printed no resume commands"
 [ "$(cat "$STATE/1.state")" = OPEN ] || fail "PR #1 marked merged after a failed merge"
+
+# An unexpected gh failure mid-chain still prints resume commands (EXIT trap).
+# Reset: PR 1 open again is not possible after a merge, so use a dry state copy.
+cp -R "$STATE" "$TEST_DIR/state-backup"
+git --git-dir="$ORIGIN" for-each-ref --format='%(objectname) %(refname)' refs/heads > "$TEST_DIR/refs-before"
+if MERGE_CHAIN_FAIL_VIEW_AFTER=1 bash "$SCRIPT" --merge --interval 0 --timeout 0 1 2 3 > "$TEST_DIR/outage.log" 2>&1; then
+  fail "gh outage did not stop the chain"
+fi
+grep -q 'unexpected error' "$TEST_DIR/outage.log" || fail "outage not reported: $(cat "$TEST_DIR/outage.log")"
+grep -q 'git rebase --onto origin/main' "$TEST_DIR/outage.log" || fail "outage printed no resume commands: $(cat "$TEST_DIR/outage.log")"
+# Restore the remote and PR state for the next scenarios.
+while read -r sha ref; do git --git-dir="$ORIGIN" update-ref "$ref" "$sha"; done < "$TEST_DIR/refs-before"
+rm -rf "${STATE:?}" && mv "$TEST_DIR/state-backup" "$STATE"
 
 # Run from a checkout of a stack branch that has an unpushed local commit: the script must not
 # touch local branches (they are shared with the temporary worktree).

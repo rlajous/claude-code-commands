@@ -107,52 +107,79 @@ ORIGINAL_SHAS=()
 for pr in "${PRS[@]}"; do
   state="$(pr_field "$pr" state)" || die "could not read PR #$pr"
   [ "$state" = "OPEN" ] || die "PR #$pr is $state, not OPEN"
-  BRANCHES+=("$(pr_field "$pr" headRefName)")
-  ORIGINAL_SHAS+=("$(pr_field "$pr" headRefOid)")
-  index=$((${#BRANCHES[@]} - 1))
-  printf '  #%s %s @ %s (base %s)\n' "$pr" "${BRANCHES[$index]}" "${ORIGINAL_SHAS[$index]:0:12}" "$(pr_field "$pr" baseRefName)"
+  branch="$(pr_field "$pr" headRefName)" || die "could not read PR #$pr"
+  sha="$(pr_field "$pr" headRefOid)" || die "could not read PR #$pr"
+  pr_base="$(pr_field "$pr" baseRefName)" || die "could not read PR #$pr"
+  [ -n "$branch" ] && [ -n "$sha" ] || die "PR #$pr returned an empty head"
+  BRANCHES+=("$branch")
+  ORIGINAL_SHAS+=("$sha")
+  [ "${#BRANCHES[@]}" -gt 1 ] || [ "$pr_base" = "$BASE" ] || die "the first PR (#$pr) must target $BASE, not $pr_base"
+  printf '  #%s %s @ %s (base %s)\n' "$pr" "$branch" "${sha:0:12}" "$pr_base"
 done
-[ "$(pr_field "${PRS[0]}" baseRefName)" = "$BASE" ] || die "the first PR (#${PRS[0]}) must target $BASE"
 
 # Each PR must contain the previous PR's head: that is what makes `rebase --onto` drop exactly the
 # commits already squashed. A chain resumed after a partial run fails here, before any change.
 git fetch -q origin "$BASE" "${BRANCHES[@]}" || die "could not fetch $BASE and the PR branches"
 for index in "${!PRS[@]}"; do
   [ "$index" -gt 0 ] || continue
-  git merge-base --is-ancestor "${ORIGINAL_SHAS[$((index - 1))]}" "${ORIGINAL_SHAS[$index]}" \
-    || die "PR #${PRS[$index]} does not contain the head of #${PRS[$((index - 1))]}; it is not stacked on it. Rebase it onto $BASE by hand, then run the chain from it"
+  ancestor_status=0
+  git merge-base --is-ancestor "${ORIGINAL_SHAS[$((index - 1))]}" "${ORIGINAL_SHAS[$index]}" || ancestor_status=$?
+  case "$ancestor_status" in
+    0) ;;
+    1) die "PR #${PRS[$index]} does not contain the head of #${PRS[$((index - 1))]}; it is not stacked on it. Rebase it onto $BASE by hand, then run the chain from it" ;;
+    *) die "could not compare the heads of #${PRS[$((index - 1))]} and #${PRS[$index]} (git exit $ancestor_status)" ;;
+  esac
 done
 
-# After a stop, print the exact commands to finish the remaining PRs by hand.
-stop() {
+# Index of the last PR whose state is settled for resuming: commits up to its original head are
+# already on the base or rebased. Remaining PRs after it need `rebase --onto` by hand.
+RESUME_FROM=-1
+MUTATING=0
+STOPPED=0
+
+print_resume() {
   local failed_index="$1"
-  local message="$2"
   local index
-  printf 'merge-chain: %s\n' "$message" >&2
   printf 'To finish by hand (original heads are needed because squash rewrote history):\n' >&2
   for index in "${!PRS[@]}"; do
     [ "$index" -gt "$failed_index" ] || continue
     printf '  git rebase --onto origin/%s %s %s  # PR #%s, then push --force-with-lease and gh pr edit %s --base %s\n' \
       "$BASE" "${ORIGINAL_SHAS[$((index - 1))]}" "${BRANCHES[$index]}" "${PRS[$index]}" "${PRS[$index]}" "$BASE" >&2
   done
+}
+
+# Stop with a reason and the exact commands to finish the remaining PRs by hand.
+stop() {
+  STOPPED=1
+  printf 'merge-chain: %s\n' "$2" >&2
+  print_resume "$1"
   exit 1
 }
 
 WORKTREE=""
-cleanup() {
+on_exit() {
+  local status=$?
   if [ -n "$WORKTREE" ]; then
     git worktree remove --force "${WORKTREE:?}" >/dev/null 2>&1 || true
   fi
+  # Any unexpected failure (gh outage, rate limit, git error) after changes began still prints how
+  # to finish, because the original heads are hard to recover after a squash.
+  if [ "$status" -ne 0 ] && [ "$MUTATING" -eq 1 ] && [ "$STOPPED" -eq 0 ]; then
+    printf 'merge-chain: stopped by an unexpected error (exit %s) during PR #%s\n' "$status" "${PRS[$((RESUME_FROM + 1))]:-?}" >&2
+    print_resume "$RESUME_FROM"
+  fi
 }
-trap cleanup EXIT
+trap on_exit EXIT
 if [ "$MODE" = "merge" ]; then
   WORKTREE="$(mktemp -d "${TMPDIR:-/tmp}/merge-chain.XXXXXX")"
   git fetch -q origin "$BASE" || die "could not fetch $BASE"
   git worktree add -q --detach "$WORKTREE" "origin/$BASE" || die "could not create a temporary worktree"
 fi
 
+[ "$MODE" = "merge" ] && MUTATING=1
 for index in "${!PRS[@]}"; do
   CURRENT_INDEX="$index"
+  RESUME_FROM=$((index - 1))
   pr="${PRS[$index]}"
   branch="${BRANCHES[$index]}"
   head="${ORIGINAL_SHAS[$index]}"
@@ -172,7 +199,7 @@ for index in "${!PRS[@]}"; do
         || stop "$((index - 1))" "PR #$pr head moved since the chain started; run the chain from #$pr"
       # Detached HEAD: never create or reset a local branch, which is shared with the caller's
       # checkout (it may be checked out there, or hold unpushed commits).
-      git -C "$WORKTREE" checkout -q --detach "$head"
+      git -C "$WORKTREE" checkout -q --detach "$head" || stop "$((index - 1))" "could not check out #$pr"
       printf '  + git rebase --onto origin/%s %s (detached at %s)\n' "$BASE" "${upstream:0:12}" "$branch"
       if ! git -C "$WORKTREE" rebase -q --onto "origin/$BASE" "$upstream"; then
         git -C "$WORKTREE" rebase --abort >/dev/null 2>&1 || true
@@ -182,12 +209,13 @@ for index in "${!PRS[@]}"; do
         || stop "$((index - 1))" "push of the rebased #$pr was rejected (someone pushed to $branch?)"
       run gh pr edit "$pr" --base "$BASE" \
         || stop "$((index - 1))" "#$pr was rebased and pushed, but changing its base to $BASE failed; run gh pr edit $pr --base $BASE"
-      head="$(git -C "$WORKTREE" rev-parse HEAD)"
+      head="$(git -C "$WORKTREE" rev-parse HEAD)" || stop "$index" "could not read the rebased head of #$pr"
+      RESUME_FROM="$index"
     fi
   fi
   if [ "$MODE" = "merge" ]; then
     wait_mergeable "$pr"
-    current="$(pr_field "$pr" headRefOid)"
+    current="$(pr_field "$pr" headRefOid)" || stop "$RESUME_FROM" "could not read PR #$pr"
     [ "$current" = "$head" ] || stop "$index" "PR #$pr head is $current, expected $head; not merging"
   else
     printf '  [dry-run] wait until PR #%s is MERGEABLE (CLEAN/HAS_HOOKS%s)\n' "$pr" "$([ "$ALLOW_UNSTABLE" -eq 1 ] && printf '/UNSTABLE')"
