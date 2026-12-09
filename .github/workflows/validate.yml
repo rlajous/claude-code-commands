@@ -51,6 +51,15 @@ jobs:
         working-directory: site
         run: npm ci
 
+      # The deploy workflow (withastro/action) runs `npm install`, which re-resolves peer
+      # dependencies; `npm ci` above does not, so a lockfile that installs here can still fail
+      # to deploy with ERESOLVE. Run the deploy's resolution and require an unchanged lockfile.
+      - name: Check lockfile matches the deploy's npm install
+        working-directory: site
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          git diff --exit-code -- package-lock.json
+
       - name: Audit site dependencies
         working-directory: site
         run: npm audit --audit-level=high
